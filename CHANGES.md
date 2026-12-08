@@ -13,6 +13,13 @@ This version of explcheck has made the following improvements to the documentati
 
  [Expl3-Linter-13]: https://witiko.github.io/Expl3-Linter-13/ "Static analysis of expl3 programs (13): Reaching definitions and expandability"
 
+#### Dependencies
+
+This version of explcheck has made the following changes to third-party Git
+submodules and other dependencies:
+
+- Update the `latex3` submodule from 2026-09-09 to 2026-11-26. (b7ae156)
+
 ## expltools 2026-11-23
 
 ### explcheck v0.25.0
