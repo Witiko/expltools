@@ -68,11 +68,11 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      luacheck: ${{ steps.filter.outputs.luacheck }}
-      explcheck: ${{ steps.filter.outputs.explcheck }}
-      shellcheck: ${{ steps.filter.outputs.shellcheck }}
-      unit-tests: ${{ steps.filter.outputs.unit-tests }}
-      regression-tests: ${{ steps.filter.outputs.regression-tests }}
+      luacheck: ${{ github.event_name == 'schedule' || steps.filter.outputs.luacheck }}
+      explcheck: ${{ github.event_name == 'schedule' || steps.filter.outputs.explcheck }}
+      shellcheck: ${{ github.event_name == 'schedule' || steps.filter.outputs.shellcheck }}
+      unit-tests: ${{ github.event_name == 'schedule' || steps.filter.outputs.unit-tests }}
+      regression-tests: ${{ github.event_name == 'schedule' || steps.filter.outputs.regression-tests }}
     steps:
       - name: Checkout repository
         if: github.event_name != 'schedule'
