@@ -87,21 +87,26 @@ jobs:
           base: ${{ github.ref }}
           filters: |
             luacheck:
+              - .github/workflows/main.yml
               - .luacheckrc
               - README.md
               - '**/*.lua'
               - 'third-party/**'
             explcheck:
+              - .github/workflows/main.yml
               - 'explcheck/support/**.tex'
               - 'explcheck/support/**.sty'
               - 'explcheck/support/**.cls'
             shellcheck:
+              - .github/workflows/main.yml
               - '**/*.sh'
             unit-tests:
+              - .github/workflows/main.yml
               - 'explcheck/src/**'
               - 'explcheck/testfiles/**'
               - 'third-party/**'
             regression-tests:
+              - .github/workflows/main.yml
               - .explcheckrc
               - 'explcheck/src/**'
               - 'explcheck/testfiles/**'
