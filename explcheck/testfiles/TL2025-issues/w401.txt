@@ -13,7 +13,6 @@
 /usr/local/texlive/2025/texmf-dist/tex/latex/chinesechess/chinesechess.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/circledtext/circledtext.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/clistmap/clistmap.sty
-/usr/local/texlive/2025/texmf-dist/tex/latex/codedescribe/codecmm.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/create-theorem/create-theorem.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/datatool/datagidx.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/datatool/dataplot.sty

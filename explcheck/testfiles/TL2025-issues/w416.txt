@@ -15,7 +15,6 @@
 /usr/local/texlive/2025/texmf-dist/tex/latex/char2path/char2path.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/circledtext/circledtext.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/cleveref-forward/cleveref-forward.sty
-/usr/local/texlive/2025/texmf-dist/tex/latex/codedescribe/codecmm.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/codehigh/codehigh.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/colorist/colorist-fancy.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/comicneue/comicneue.sty

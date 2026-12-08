@@ -94,7 +94,6 @@
 /usr/local/texlive/2025/texmf-dist/tex/latex/thermodynamics/thermodynamics.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/tikzcalendarnotes/tikzcalendarnotes.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/timechart/timechart.sty
-/usr/local/texlive/2025/texmf-dist/tex/latex/tokglobalstack/tokglobalstack.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/tools/l3sys-query.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/tuda-ci/tudabeamer.cls
 /usr/local/texlive/2025/texmf-dist/tex/latex/tuda-ci/tudaexercise.cls

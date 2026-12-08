@@ -31,6 +31,7 @@
 /usr/local/texlive/2025/texmf-dist/tex/latex/acro/acro2.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/antanilipsum/antanilipsum.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/arsenal/arsenal.sty
+/usr/local/texlive/2025/texmf-dist/tex/latex/atableau/atableau.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/base/doc.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/beamertheme-gotham/beamercolorthemegotham.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/beamertheme-gotham/beamerfontthemegotham.sty
@@ -85,6 +86,7 @@
 /usr/local/texlive/2025/texmf-dist/tex/latex/derivative/derivative.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/didec/didec.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/dlrg-templates/dlrg.mod.Tabellen.code.tex
+/usr/local/texlive/2025/texmf-dist/tex/latex/download/download.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/ducksay/ducksay.code.v2.tex
 /usr/local/texlive/2025/texmf-dist/tex/latex/duckuments/duckuments.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/easybook/easybase.sty
@@ -231,6 +233,7 @@
 /usr/local/texlive/2025/texmf-dist/tex/latex/sjtutex/sjtuarticle.cls
 /usr/local/texlive/2025/texmf-dist/tex/latex/sjtutex/sjtureport.cls
 /usr/local/texlive/2025/texmf-dist/tex/latex/sjtutex/sjtuthesis.cls
+/usr/local/texlive/2025/texmf-dist/tex/latex/skdoc/skdoc.cls
 /usr/local/texlive/2025/texmf-dist/tex/latex/skrapport/skrapport.cls
 /usr/local/texlive/2025/texmf-dist/tex/latex/spectralsequences/sseqcheckdefinitions.code.tex
 /usr/local/texlive/2025/texmf-dist/tex/latex/spectralsequences/sseqmacromakers.code.tex
@@ -302,6 +305,8 @@
 /usr/local/texlive/2025/texmf-dist/tex/lualatex/piton/piton.sty
 /usr/local/texlive/2025/texmf-dist/tex/lualatex/plantuml/plantuml.sty
 /usr/local/texlive/2025/texmf-dist/tex/luatex/luatexja/addons/luatexja-fontspec-29e.sty
+/usr/local/texlive/2025/texmf-dist/tex/luatex/luatexja/patches/lltjp-atbegshi.sty
+/usr/local/texlive/2025/texmf-dist/tex/platex/base/platexrelease.sty
 /usr/local/texlive/2025/texmf-dist/tex/xelatex/hanzibox/hanzibox.sty
 /usr/local/texlive/2025/texmf-dist/tex/xelatex/interchar/interchar.sty
 /usr/local/texlive/2025/texmf-dist/tex/xelatex/xduts/xdufont.sty
