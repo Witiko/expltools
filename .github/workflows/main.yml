@@ -90,6 +90,7 @@ jobs:
               - .luacheckrc
               - README.md
               - '**/*.lua'
+              - 'third-party/**'
             explcheck:
               - 'explcheck/support/**.tex'
               - 'explcheck/support/**.sty'
@@ -99,10 +100,12 @@ jobs:
             unit-tests:
               - 'explcheck/src/**'
               - 'explcheck/testfiles/**'
+              - 'third-party/**'
             regression-tests:
               - .explcheckrc
               - 'explcheck/src/**'
               - 'explcheck/testfiles/**'
+              - 'third-party/**'
   luacheck:
     name: Check code style (Lua)
     needs: code-changes
