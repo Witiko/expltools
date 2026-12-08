@@ -20,6 +20,15 @@ submodules and other dependencies:
 
 - Update the `latex3` submodule from 2026-09-09 to 2026-11-26. (b7ae156)
 
+#### Continuous integration
+
+This version of explcheck has made the following changes to our continuous
+integration (CI):
+
+- Always run all checks in scheduled CI runs. (f4f215f)
+- Run all code checks after the third-party submodules have been updated. (b7ae156)
+- Run all checks after the workflow file has been updated. (d39cde0)
+
 ## expltools 2026-11-23
 
 ### explcheck v0.25.0
