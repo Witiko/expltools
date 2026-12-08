@@ -18,7 +18,7 @@ This version of explcheck has made the following improvements to the documentati
 This version of explcheck has made the following changes to third-party Git
 submodules and other dependencies:
 
-- Update the `latex3` submodule from 2026-09-09 to 2026-11-26. (b7ae156)
+- Update the `latex3` submodule from 2026-09-09 to 2026-11-26. (b7ae156, d452c6b)
 
 #### Continuous integration
 
