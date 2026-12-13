@@ -4,6 +4,18 @@
 
 ### explcheck v0.26.0
 
+#### Warnings and errors
+
+This version of explcheck has made the following changes to the document titled
+[_Warnings and errors for the expl3 analysis tool_][warnings-and-errors]:
+
+- Remove the planned issue E514 (Conditional function with no return value)
+  that duplicated the planned issue E513 with the same description. (#240)
+
+  This shifts the identifiers of all subsequent planned issues down by one,
+  including E515 (Comparison code with no return value), which is implemented
+  in #240 under the new identifier E514.
+
 #### Documentation
 
 This version of explcheck has made the following improvements to the documentation:
