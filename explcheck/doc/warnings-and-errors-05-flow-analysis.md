@@ -87,7 +87,7 @@ An unexpandable function or conditional function is defined using a creator func
 This check is a stronger version of <#defined-unexpandable-function-as-unprotected> and the issue should only be emitted if <#defined-unexpandable-function-as-unprotected> has not previously been emitted for this function.
 
 ### Conditional function with no return value {.e}
-A conditional functions has no return value.
+A conditional function has no return value.
 
  /e513-01.tex
  /e513-02.tex
@@ -122,18 +122,6 @@ A conditional functions has no return value.
 
 -->
 
-### Conditional function with no return value {.e}
-A conditional functions has no return value.
-
- /e514-01.tex
- /e514-02.tex
-
-<!--
-
-  The same considerations apply as for the previous issue (E513).
-
--->
-
 ### Comparison code with no return value {.e}
 A comparison code [@latexteam2024interfaces, Section 6.1] has no return value.
 
@@ -142,7 +130,7 @@ A comparison code [@latexteam2024interfaces, Section 6.1] has no return value.
 
 <!--
 
-  The same considerations apply as for the previous two issues (E513 and E514).
+  The same considerations apply as for the previous issue (E513).
 
   Unlike these issues, comparison codes use `\sort_return_same:` and
   `\sort_return_swapped:` rather than `prg_return_true:` and
