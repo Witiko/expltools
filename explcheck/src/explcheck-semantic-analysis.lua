@@ -1627,13 +1627,6 @@ local function analyze_group_wide_statements(states, _, options)
       has_statement_list = true,
       has_index = true,
     },
-    DIRECT_FUNCTION_DEFINITION = {
-      match = function(statement)
-        return statement.type == FUNCTION_DEFINITION
-          and statement.subtype == FUNCTION_DEFINITION_DIRECT
-      end,
-      has_statement_list = true,
-    },
     UNPROTECTED_DIRECT_FUNCTION_DEFINITION = {
       match = function(statement)
         return statement.type == FUNCTION_DEFINITION
