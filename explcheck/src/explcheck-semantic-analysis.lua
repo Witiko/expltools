@@ -1676,6 +1676,7 @@ local function analyze_group_wide_statements(states, _, options)
       match = function(statement)
         return statement.type == OTHER_STATEMENT
       end,
+      has_statement_list = true,
       has_segment_list = true,
     },
   }
@@ -3377,8 +3378,12 @@ local function update_maybe_return_estimates(states, file_number, _)
   local results = state.results
   assert(results.statement_analysis ~= nil)
 
-  for _, segment in ipairs(results.statement_analysis.segment_lists.OTHER_STATEMENT) do
-    segment.maybe_returns_true, segment.maybe_returns_false = true, true
+  for statement_number, statement in ipairs(results.statement_analysis.statement_lists.OTHER_STATEMENT) do
+    if statement.type ~= FUNCTION_CALL then
+      assert(statement.type == OTHER_STATEMENT)
+      local segment = results.statement_analysis.segment_lists.OTHER_STATEMENT[statement_number]
+      segment.maybe_returns_true, segment.maybe_returns_false = true, true
+    end
   end
 end
 
