@@ -1052,7 +1052,10 @@ local function collect_statements(states, file_number, options)
                 replacement_text_argument = replacement_text_argument,
               }
               if nested_segment ~= nil then
-                nested_segment.parent_statement = statement
+                if nested_segment.parent_statements == nil then
+                  nested_segment.parent_statements = {}
+                end
+                table.insert(nested_segment.parent_statements, statement)
               end
               table.insert(statements, statement)
             end
@@ -2602,30 +2605,31 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
     end
 
     if segment_changed and segment.type == REPLACEMENT_TEXT then
-      local other_statement = segment.parent_statement
-      assert(other_statement ~= nil)
-      assert(other_statement.type == FUNCTION_DEFINITION and other_statement.subtype == FUNCTION_DEFINITION_DIRECT)
-      assert(aggregate_expandabilities[other_statement] ~= nil)
-      local parent_estimate = other_statement.expandability:get_estimate(expansion_context_type)
-      local parent_definition_changed = false
-      if parent_estimate.maybe_fully_expandable and not segment_estimate.maybe_fully_expandable
-        or parent_estimate.maybe_restricted_expandable and not segment_estimate.maybe_restricted_expandable
-      then
-        local expandability_reason = {
-          type = SEGMENT,
-          payload = segment,
-        }
-        if parent_estimate.maybe_fully_expandable and not segment_estimate.maybe_fully_expandable then
-          parent_estimate:weaken(false, true, expandability_reason)
-          parent_definition_changed = true
+      assert(segment.parent_statements ~= nil)
+      for _, other_statement in ipairs(segment.parent_statements) do
+        assert(other_statement.type == FUNCTION_DEFINITION and other_statement.subtype == FUNCTION_DEFINITION_DIRECT)
+        assert(aggregate_expandabilities[other_statement] ~= nil)
+        local parent_estimate = other_statement.expandability:get_estimate(expansion_context_type)
+        local parent_definition_changed = false
+        if parent_estimate.maybe_fully_expandable and not segment_estimate.maybe_fully_expandable
+          or parent_estimate.maybe_restricted_expandable and not segment_estimate.maybe_restricted_expandable
+        then
+          local expandability_reason = {
+            type = SEGMENT,
+            payload = segment,
+          }
+          if parent_estimate.maybe_fully_expandable and not segment_estimate.maybe_fully_expandable then
+            parent_estimate:weaken(false, true, expandability_reason)
+            parent_definition_changed = true
+          end
+          if parent_estimate.maybe_restricted_expandable and not segment_estimate.maybe_restricted_expandable then
+            parent_estimate:weaken(true, false, expandability_reason)
+            parent_definition_changed = true
+          end
         end
-        if parent_estimate.maybe_restricted_expandable and not segment_estimate.maybe_restricted_expandable then
-          parent_estimate:weaken(true, false, expandability_reason)
-          parent_definition_changed = true
+        if parent_definition_changed then
+          enqueue_function_definition(other_statement)
         end
-      end
-      if parent_definition_changed then
-        enqueue_function_definition(other_statement)
       end
     end
   end
