@@ -843,6 +843,8 @@ local function collect_statements(states, file_number, options)
               maybe_multiply_defined = false,  -- later filled in by `determine_maybe_multiply_defined_functions()`
               expandability = expandability,  -- later weakened by `determine_expandability()`
               call_file_numbers = nil,  -- later filled in by `determine_function_calls_for_definitions()`
+              maybe_returns_true = false,  -- later strengthened by `strengthen_maybe_return_estimates()`
+              maybe_returns_false = false,  -- and the flow analysis
             }
             table.insert(statements, statement)
           end
@@ -1028,7 +1030,7 @@ local function collect_statements(states, file_number, options)
                 }
                 expandability:weaken_all(false, false, expandability_reason)
               end
-              -- estimate whether the function might potentially return a value
+              -- estimate whether the function might return a value
               local maybe_returns_true, maybe_returns_false
               if nested_segment == nil then
                 maybe_returns_true, maybe_returns_false = true, true
@@ -1054,12 +1056,12 @@ local function collect_statements(states, file_number, options)
                 maybe_multiply_defined = false,  -- later filled in by `determine_maybe_multiply_defined_functions()`
                 expandability = expandability,  -- later weakened by `determine_expandability()`
                 call_segments = nil,  -- later filled in by `determine_function_calls_for_definitions()`
+                maybe_returns_true = maybe_returns_true,  -- later strengthened by `strengthen_maybe_return_estimates()`
+                maybe_returns_false = maybe_returns_false,  -- and the flow analysis
                 -- The following attributes are specific to the subtype.
                 is_conditional = is_conditional,
                 is_protected = is_protected,
                 is_nopar = is_nopar,
-                maybe_returns_true = maybe_returns_true,
-                maybe_returns_false = maybe_returns_false,
                 replacement_text_argument = replacement_text_argument,
               }
               if nested_segment ~= nil then
@@ -1163,6 +1165,8 @@ local function collect_statements(states, file_number, options)
                 maybe_multiply_defined = false,  -- later filled in by `determine_maybe_multiply_defined_functions()`
                 expandability = expandability,  -- later weakened by `determine_expandability()`
                 call_segments = nil,  -- later filled in by `determine_function_calls_for_definitions()`
+                maybe_returns_true = false,  -- later strengthened by `strengthen_maybe_return_estimates()`
+                maybe_returns_false = false,  -- and the flow analysis
                 -- The following attributes are specific to the subtype.
                 base_csname = effective_base_csname,
                 is_conditional = is_conditional,
@@ -3382,8 +3386,8 @@ local function determine_maybe_multiply_defined_functions(states, file_number, _
   end
 end
 
--- Mark every segment that contains unrecognized statements a potentially returning a value.
-local function update_maybe_return_estimates(states, file_number, _)
+-- Strengthen the estimate of whether a segment might return a value for all unrecognized statements.
+local function strengthen_maybe_return_estimates(states, file_number, _)
   assert(states.results.statement_analysis ~= nil)
 
   local state = states[file_number]
@@ -3437,6 +3441,6 @@ return {
     determine_maybe_multiply_declared_variables,
     determine_maybe_multiply_defined_functions,
     determine_maybe_used_functions_and_variables,
-    update_maybe_return_estimates,
+    strengthen_maybe_return_estimates,
   },
 }
