@@ -2396,10 +2396,12 @@ end
 -- Determine the expandability of function definitions and segments for a specific expansion context type.
 local function _determine_expandability_for_type(
   expansion_context_type,
+  -- luacheck: push ignore 211
   _get_function_definitions,
   _get_function_definitions_for,
   _get_function_calls,
   _get_function_calls_for,
+  -- luacheck: pop
   states
 )
   local function get_function_definitions(...)
