@@ -1028,6 +1028,15 @@ local function collect_statements(states, file_number, options)
                 }
                 expandability:weaken_all(false, false, expandability_reason)
               end
+              -- estimate whether the function might potentially return a value
+              local maybe_returns_true, maybe_returns_false
+              if nested_segment == nil then
+                maybe_returns_true, maybe_returns_false = true, true
+              else
+                maybe_returns_true = nested_segment.maybe_returns_true
+                maybe_returns_false = nested_segment.maybe_returns_false
+              end
+              assert(maybe_returns_true ~= nil and maybe_returns_false ~= nil)
               local statement = {
                 type = FUNCTION_DEFINITION,
                 call_range = call_range,
@@ -1049,6 +1058,8 @@ local function collect_statements(states, file_number, options)
                 is_conditional = is_conditional,
                 is_protected = is_protected,
                 is_nopar = is_nopar,
+                maybe_returns_true = maybe_returns_true,
+                maybe_returns_false = maybe_returns_false,
                 replacement_text_argument = replacement_text_argument,
               }
               if nested_segment ~= nil then
