@@ -1682,22 +1682,36 @@ local function draw_group_wide_dynamic_edges(states, _, options)
   end
 end
 
--- Determine the immediate potential function definitions for a function call or indirect/variant definition using function call
--- edges. If no function call is provided, produce all indirect/variant definitions relevant for the expandability analysis.
-local function get_function_definitions(states, statement)
-  local other_statement_locations
-  if statement == nil then
-    other_statement_locations = states.results.csname_use.hop_lists[FUNCTION_CALL]
-  else
-    assert(
-      statement.type == FUNCTION_CALL or
-      statement.type == FUNCTION_VARIANT_DEFINITION or
-      statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
-    )
-    other_statement_locations = states.results.csname_use.next_hop_indexes[FUNCTION_CALL][statement]
-    if other_statement_locations == nil then
-      return empty_iterator
+-- Produce all indirect/variant definitions used in function call edges that are relevant for the expandability analysis.
+local function get_called_function_definitions(states)
+  local other_statement_locations = states.results.csname_use.hop_lists[FUNCTION_CALL]
+  assert(other_statement_locations ~= nil)
+
+  local other_statement_number = 1
+  return function()
+    if other_statement_number > #other_statement_locations then
+      return nil
+    else
+      local other_statement_location = other_statement_locations[other_statement_number]
+      local other_statement = get_statement_from_location(states, other_statement_location)
+      other_statement_number = other_statement_number + 1
+      return other_statement
     end
+  end
+end
+
+-- Determine the immediate potential function definitions for a function call or indirect/variant definition using
+-- function call edges.
+local function get_edge_based_function_definitions_for(states, statement)
+  assert(
+    statement.type == FUNCTION_CALL or
+    statement.type == FUNCTION_VARIANT_DEFINITION or
+    statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
+  )
+
+  local other_statement_locations = states.results.csname_use.next_hop_indexes[FUNCTION_CALL][statement]
+  if other_statement_locations == nil then
+    return empty_iterator
   end
   assert(other_statement_locations ~= nil)
 
@@ -1714,18 +1728,31 @@ local function get_function_definitions(states, statement)
   end
 end
 
--- Determine the potential function calls for a function (variant) definition using function call edges.
--- If no function (variant) definition is provided, produce all function calls relevant for the expandability analysis.
-local function get_function_calls(states, statement)
-  local other_statement_locations
-  if statement == nil then
-    other_statement_locations = states.results.csname_use.statement_lists[FUNCTION_CALL]
-  else
-    assert(statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION)
-    other_statement_locations = states.results.csname_use.statement_indexes[FUNCTION_CALL][statement]
-    if other_statement_locations == nil then
-      return empty_iterator
+-- Produce all function call statements used in function call edges that are relevant for the expandability analysis.
+local function get_reachable_function_calls(states)
+  local other_statement_locations = states.results.csname_use.statement_lists[FUNCTION_CALL]
+  assert(other_statement_locations ~= nil)
+
+  local other_statement_number = 1
+  return function()
+    if other_statement_number > #other_statement_locations then
+      return nil
+    else
+      local other_statement_location = other_statement_locations[other_statement_number]
+      local other_statement = get_statement_from_location(states, other_statement_location)
+      other_statement_number = other_statement_number + 1
+      return other_statement_location.chunk.segment, other_statement
     end
+  end
+end
+
+-- Determine the potential function calls for a function (variant) definition using function call edges.
+local function get_edge_based_function_calls_for(states, statement)
+  assert(statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION)
+
+  local other_statement_locations = states.results.csname_use.statement_indexes[FUNCTION_CALL][statement]
+  if other_statement_locations == nil then
+    return empty_iterator
   end
   assert(other_statement_locations ~= nil)
 
@@ -1744,7 +1771,7 @@ end
 
 -- Determine the expandability of function definitions and segments, using function call edges to determine the correspondence
 -- between function (variant) definitions and function calls.
-local function determine_expandability(states, ...)
+local function determine_expandability(states, _, _)
   -- Estimate expandability once for all files in the file group, not just individual files.
   if states.results.determined_expandability ~= nil then
     return
@@ -1753,7 +1780,13 @@ local function determine_expandability(states, ...)
 
   assert(states.results.drew_dynamic_edges)
 
-  return _determine_expandability(get_function_definitions, get_function_calls, states, ...)
+  return _determine_expandability(
+    get_called_function_definitions,
+    get_edge_based_function_definitions_for,
+    get_reachable_function_calls,
+    get_edge_based_function_calls_for,
+    states
+  )
 end
 
 -- Report any issues related to the expandability analysis.

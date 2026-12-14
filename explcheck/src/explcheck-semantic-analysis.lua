@@ -2394,7 +2394,30 @@ local function weaken_orphaned_latex3_function_definition_expandability(states, 
 end
 
 -- Determine the expandability of function definitions and segments for a specific expansion context type.
-local function _determine_expandability_for_type(get_function_definitions, get_function_calls, states, expansion_context_type)
+local function _determine_expandability_for_type(
+  expansion_context_type,
+  _get_function_definitions,
+  _get_function_definitions_for,
+  _get_function_calls,
+  _get_function_calls_for,
+  states
+)
+  local function get_function_definitions(...)
+    return _get_function_definitions(states, ...)
+  end
+
+  local function get_function_definitions_for(...)
+    return _get_function_definitions_for(states, ...)
+  end
+
+  local function get_function_calls(...)
+    return _get_function_calls(states, ...)
+  end
+
+  local function get_function_calls_for(...)
+    return _get_function_calls_for(states, ...)
+  end
+
   local changed_statement_list, changed_statement_index = {}, {}
   local aggregate_expandabilities, supports, parent_definitions = {}, {}, {}
 
@@ -2430,11 +2453,11 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
   end
 
   -- Record function (variant) definitions from all files in the group.
-  for statement in get_function_definitions(states) do
+  for statement in get_function_definitions() do
     record_function_definition(statement)
   end
   -- Furthermore, also initialize their support counts.
-  for statement in get_function_definitions(states) do
+  for statement in get_function_definitions() do
     if statement.type == FUNCTION_VARIANT_DEFINITION
         or statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
     then
@@ -2443,7 +2466,7 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
         maybe_restricted_expandable = 0
       }
       local has_base_function_definitions = false
-      for other_statement in get_function_definitions(states, statement) do
+      for other_statement in get_function_definitions_for(statement) do
         has_base_function_definitions = true
 
         local aggregate_expandability = aggregate_expandabilities[other_statement]
@@ -2468,7 +2491,7 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
   end
 
   -- Enqueue all function calls from all files in the group.
-  for segment, statement in get_function_calls(states) do
+  for segment, statement in get_function_calls() do
     enqueue_function_call(segment, statement)
     -- Furthermore, also initialize their support counts.
     local support = {
@@ -2476,7 +2499,7 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
       maybe_restricted_expandable = 0
     }
     local has_function_definitions = false
-    for other_statement in get_function_definitions(states, statement) do
+    for other_statement in get_function_definitions_for(statement) do
       has_function_definitions = true
 
       local aggregate_expandability = aggregate_expandabilities[other_statement]
@@ -2493,13 +2516,13 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
   end
 
   -- Initially prioritize function (variant) definitions over calls.
-  for statement in get_function_definitions(states) do
+  for statement in get_function_definitions() do
     enqueue_function_definition(statement)
   end
 
   -- Find a potential definition witnessing lost expandability.
   local function get_expandability_reason(statement, expandability_field)
-    for other_statement in get_function_definitions(states, statement) do
+    for other_statement in get_function_definitions_for(statement) do
       if not aggregate_expandabilities[other_statement][expandability_field] then
         return {
           type = STATEMENT,
@@ -2565,7 +2588,7 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
     end
 
     -- Notify calls potentially using this definition.
-    for segment, other_statement in get_function_calls(states, statement) do
+    for segment, other_statement in get_function_calls_for(statement) do
       reduce_support(other_statement)
       enqueue_function_call(segment, other_statement)
     end
@@ -2650,123 +2673,139 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
 end
 
 -- Solve separately for each notion of expandability.
-local function _determine_expandability(get_function_definitions, get_function_calls, states, _, _)
+local function _determine_expandability(...)
   for _, expansion_context_type in ipairs(expansion_context_types) do
-    _determine_expandability_for_type(get_function_definitions, get_function_calls, states, expansion_context_type)
+    _determine_expandability_for_type(expansion_context_type, ...)
   end
-  _determine_expandability_for_type(get_function_definitions, get_function_calls, states)
+  _determine_expandability_for_type(nil, ...)
 end
 
--- Determine the immediate potential function definitions for a function call or indirect/variant definition using approximate
--- name-based matching. If no function call is provided, produce all indirect/variant definitions relevant for the expandability
--- analysis.
-local function get_function_definitions(states, statement)
+-- Produce all indirect/variant definitions relevant for the expandability analysis.
+local function get_function_definitions(states)
   assert(states.results.statement_analysis ~= nil)
 
-  if statement == nil then
-    local file_number, statement_number = 1, 0
-    return function()
+  local file_number, statement_number = 1, 0
+  return function()
 
-      -- Advance to the next file.
-      local function next_file()
-        if file_number < #states then
-          file_number, statement_number = file_number + 1, 0
-          return true
-        else
-          assert(file_number == #states)
-          return false
-        end
+    -- Advance to the next file.
+    local function next_file()
+      if file_number < #states then
+        file_number, statement_number = file_number + 1, 0
+        return true
+      else
+        assert(file_number == #states)
+        return false
       end
+    end
 
-      -- Advance to the next statement.
-      local function next_statement()
-        while true do
-          assert(file_number <= #states)
-          local state = states[file_number]
-          local other_statements = state.results.statement_analysis.statement_lists.FUNCTION_AND_VARIANT_DEFINITION
-          if #other_statements == 0 then
+    -- Advance to the next statement.
+    local function next_statement()
+      while true do
+        assert(file_number <= #states)
+        local state = states[file_number]
+        local other_statements = state.results.statement_analysis.statement_lists.FUNCTION_AND_VARIANT_DEFINITION
+        if #other_statements == 0 then
+          if not next_file() then
+            return false
+          end
+        else
+          assert(#other_statements > 0)
+          if statement_number < #other_statements then
+            statement_number = statement_number + 1
+            local other_statement = other_statements[statement_number]
+            return true, other_statement
+          else
+            assert(statement_number == #other_statements)
             if not next_file() then
               return false
-            end
-          else
-            assert(#other_statements > 0)
-            if statement_number < #other_statements then
-              statement_number = statement_number + 1
-              local other_statement = other_statements[statement_number]
-              return true, other_statement
-            else
-              assert(statement_number == #other_statements)
-              if not next_file() then
-                return false
-              end
             end
           end
         end
       end
-
-      local has_next_statement, other_statement = next_statement()
-      if not has_next_statement then
-        return nil
-      else
-        assert(other_statement ~= nil)
-        return other_statement
-      end
-    end
-  else
-    assert(
-      statement.type == FUNCTION_CALL or
-      statement.type == FUNCTION_VARIANT_DEFINITION or
-      statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
-    )
-
-    local csname = statement.type == FUNCTION_CALL and statement.used_csname or statement.base_csname
-    if csname.type ~= TEXT then
-      return empty_iterator
     end
 
-    local other_statements = states.results.statement_analysis.text_name_indexes.FUNCTION_AND_VARIANT_DEFINITION[csname.payload]
-    if other_statements == nil then
-      return empty_iterator
+    local has_next_statement, other_statement = next_statement()
+    if not has_next_statement then
+      return nil
+    else
+      assert(other_statement ~= nil)
+      return other_statement
     end
-    assert(#other_statements > 0)
+  end
+end
 
-    local statement_number = 1
-    return function()
-      if statement_number > #other_statements then
-        return nil
-      else
-        local other_statement = other_statements[statement_number]
-        statement_number = statement_number + 1
-        return other_statement
-      end
+-- Determine the immediate potential function definitions for a function call or indirect/variant definition using approximate
+-- name-based matching.
+local function get_name_based_function_definitions_for(states, statement)
+  assert(states.results.statement_analysis ~= nil)
+
+  assert(
+    statement.type == FUNCTION_CALL or
+    statement.type == FUNCTION_VARIANT_DEFINITION or
+    statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
+  )
+
+  local csname = statement.type == FUNCTION_CALL and statement.used_csname or statement.base_csname
+  if csname.type ~= TEXT then
+    return empty_iterator
+  end
+
+  local other_statements = states.results.statement_analysis.text_name_indexes.FUNCTION_AND_VARIANT_DEFINITION[csname.payload]
+  if other_statements == nil then
+    return empty_iterator
+  end
+  assert(#other_statements > 0)
+
+  local statement_number = 1
+  return function()
+    if statement_number > #other_statements then
+      return nil
+    else
+      local other_statement = other_statements[statement_number]
+      statement_number = statement_number + 1
+      return other_statement
+    end
+  end
+end
+
+-- Produce all function calls relevant for the expandability analysis.
+local function get_function_calls(states)
+  assert(states.results.statement_analysis ~= nil)
+
+  local segments_and_statements = states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALLS
+  if #segments_and_statements == 0 then
+    return empty_iterator
+  end
+  assert(#segments_and_statements > 0)
+
+  local statement_number = 1
+  return function()
+    if statement_number > #segments_and_statements then
+      return nil
+    else
+      local segment, other_statement = table.unpack(segments_and_statements[statement_number])
+      assert(other_statement.type == FUNCTION_CALL)
+      statement_number = statement_number + 1
+      return segment, other_statement
     end
   end
 end
 
 -- Determine the potential function calls for a function (variant) definition, using approximate name-based matching.
--- If no function (variant) definition is provided, produce all function calls relevant for the expandability analysis.
-local function get_function_calls(states, statement)
+local function get_name_based_function_calls_for(states, statement)
   assert(states.results.statement_analysis ~= nil)
 
-  local segments_and_statements
-  if statement == nil then
-    segments_and_statements = states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALLS
-    if #segments_and_statements == 0 then
-      return empty_iterator
-    end
-  else
-    assert(statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION)
-    if statement.defined_csname.type ~= TEXT then
-      return empty_iterator
-    end
-
-    local csname = statement.defined_csname.payload
-    if states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname] == nil then
-      return empty_iterator
-    end
-
-    segments_and_statements = states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname]
+  assert(statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION)
+  if statement.defined_csname.type ~= TEXT then
+    return empty_iterator
   end
+
+  local csname = statement.defined_csname.payload
+  if states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname] == nil then
+    return empty_iterator
+  end
+
+  local segments_and_statements = states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname]
   assert(#segments_and_statements > 0)
 
   local statement_number = 1
@@ -2784,14 +2823,20 @@ end
 
 -- Determine the expandability of function definitions and segments, using approximate name-based matching to determine
 -- the correspondence between function (variant) definitions and function calls.
-local function determine_expandability(states, ...)
+local function determine_expandability(states, _, _)
   -- Estimate expandability once for all files in the file group, not just individual files.
   if states.results.determined_expandability ~= nil then
     return
   end
   states.results.determined_expandability = true
 
-  return _determine_expandability(get_function_definitions, get_function_calls, states, ...)
+  return _determine_expandability(
+    get_function_definitions,
+    get_name_based_function_definitions_for,
+    get_function_calls,
+    get_name_based_function_calls_for,
+    states
+  )
 end
 
 -- Format a representative chain of control sequences explaining lost expandability.
