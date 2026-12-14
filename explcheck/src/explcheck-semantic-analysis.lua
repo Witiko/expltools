@@ -1516,10 +1516,10 @@ local function collect_statements(states, file_number, options)
           local subtype
           if conditional_function_return == true then
             subtype = CONDITIONAL_FUNCTION_RETURN_TRUE
-            segment.maybe_return_true = true
+            segment.maybe_returns_true = true
           elseif conditional_function_return == false then
             subtype = CONDITIONAL_FUNCTION_RETURN_FALSE
-            segment.maybe_return_false = true
+            segment.maybe_returns_false = true
           else
             error(string.format('Unexpected conditional function return subtype "%s"', conditional_function_return))
           end
@@ -1546,7 +1546,7 @@ local function collect_statements(states, file_number, options)
       elseif call.type == OTHER_TOKENS then  -- other tokens
         local statement_subtype, confidence = classify_tokens(tokens, call.token_range)
         if statement_subtype == OTHER_TOKENS_COMPLEX then
-          segment.maybe_return_true, segment.maybe_return_false = true, true
+          segment.maybe_returns_true, segment.maybe_returns_false = true, true
         end
         local statement = {
           type = OTHER_TOKENS,
