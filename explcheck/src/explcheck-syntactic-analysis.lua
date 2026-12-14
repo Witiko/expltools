@@ -906,6 +906,7 @@ add_segment = function(states, file_number, options, part_number, segment)
   assert(results.segments ~= nil)
   assert(results.segment_type_index ~= nil)
   segment.expandability = new_expandability()  -- later weakened by `get_calls()` and following analyses
+  segment.maybe_returns_true, segment.maybe_returns_false = false, false  -- later refined by following analyses
   if segment.min_reaching_nesting_depth == nil then
     assert(segment.nesting_depth ~= nil)
     segment.min_reaching_nesting_depth = segment.nesting_depth  -- later refined by the flow analysis
