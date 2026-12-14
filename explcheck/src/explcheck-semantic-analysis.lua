@@ -2684,8 +2684,6 @@ end
 
 -- Produce all indirect/variant definitions relevant for the expandability analysis.
 local function get_function_definitions(states)
-  assert(state.results.function_and_variant_definitions ~= nil)
-
   local file_number, statement_number = 1, 0
   return function()
 
