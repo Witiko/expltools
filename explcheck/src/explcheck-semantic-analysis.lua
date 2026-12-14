@@ -2295,8 +2295,8 @@ local function detect_user_defined_function_calls(states, file_number, _)
   if states.results.statement_analysis.statement_lists == nil then
     states.results.statement_analysis.statement_lists = {}
   end
-  if states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALLS == nil then
-    states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALLS = {}
+  if states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALL == nil then
+    states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALL = {}
   end
   if states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL == nil then
     states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL = {}
@@ -2317,7 +2317,7 @@ local function detect_user_defined_function_calls(states, file_number, _)
       -- If there are any definite function definitions, index the function call and its segment.
       if states.results.statement_analysis.defined_csname_texts[csname] then
         local segment_and_statement = {segment, statement}
-        table.insert(states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALLS, segment_and_statement)
+        table.insert(states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALL, segment_and_statement)
         if states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname] == nil then
           states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname] = {}
         end
@@ -2396,7 +2396,7 @@ end
 -- Determine the expandability of function definitions and segments for a specific expansion context type.
 local function _determine_expandability_for_type(
   expansion_context_type,
-  -- luacheck: push ignore 211
+  -- luacheck: push ignore 214
   _get_function_definitions,
   _get_function_definitions_for,
   _get_function_calls,
@@ -2684,7 +2684,7 @@ end
 
 -- Produce all indirect/variant definitions relevant for the expandability analysis.
 local function get_function_definitions(states)
-  assert(states.results.statement_analysis ~= nil)
+  assert(state.results.function_and_variant_definitions ~= nil)
 
   local file_number, statement_number = 1, 0
   return function()
@@ -2705,7 +2705,7 @@ local function get_function_definitions(states)
       while true do
         assert(file_number <= #states)
         local state = states[file_number]
-        local other_statements = state.results.statement_analysis.statement_lists.FUNCTION_AND_VARIANT_DEFINITION
+        local other_statements = state.results.function_and_variant_definitions
         if #other_statements == 0 then
           if not next_file() then
             return false
@@ -2772,9 +2772,9 @@ end
 
 -- Produce all function calls relevant for the expandability analysis.
 local function get_function_calls(states)
-  assert(states.results.statement_analysis ~= nil)
+  assert(states.results.definite_function_calls ~= nil)
 
-  local segments_and_statements = states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALLS
+  local segments_and_statements = states.results.definite_function_calls
   if #segments_and_statements == 0 then
     return empty_iterator
   end
@@ -2831,6 +2831,14 @@ local function determine_expandability(states, _, _)
     return
   end
   states.results.determined_expandability = true
+
+  -- Persistently store the analysis results required by the expandability analysis.
+  assert(states.results.statement_analysis ~= nil)
+  states.results.definite_function_calls = states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALL
+  for _, state in ipairs(states) do
+    local results = state.results
+    results.function_and_variant_definitions = results.statement_analysis.statement_lists.FUNCTION_AND_VARIANT_DEFINITION
+  end
 
   return _determine_expandability(
     get_function_definitions,
@@ -3377,13 +3385,19 @@ end
 return {
   determine_expandability = _determine_expandability,
   format_expandability_reason = format_expandability_reason,
+  get_function_definitions = get_function_definitions,
+  get_function_calls = get_function_calls,
   is_confused = is_confused,
   name = "semantic analysis",
   name_types = name_types,
   outputs = {
     file_local = {
+      "function_and_variant_definitions",
       "statements",
     },
+    group_wide = {
+      "definite_function_calls",
+    }
   },
   statement_types = statement_types,
   statement_confidences = statement_confidences,
