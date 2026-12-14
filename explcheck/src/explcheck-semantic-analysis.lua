@@ -1627,6 +1627,15 @@ local function analyze_group_wide_statements(states, _, options)
       has_statement_list = true,
       has_index = true,
     },
+    DIRECT_CONDITIONAL_FUNCTION_DEFINITION = {
+      match = function(statement)
+        return statement.type == FUNCTION_DEFINITION
+          and statement.subtype == FUNCTION_DEFINITION_DIRECT
+          and statement.is_conditional
+      end,
+      has_segment_list = true,
+      has_statement_list = true,
+    },
     UNPROTECTED_DIRECT_FUNCTION_DEFINITION = {
       match = function(statement)
         return statement.type == FUNCTION_DEFINITION
@@ -2292,6 +2301,11 @@ local function analyze_group_wide_statements(states, _, options)
         end
       end
     end
+    -- Persistently store the analysis results required by the following analyses.
+    results.direct_conditional_function_definitions = {
+      segments = results.statement_analysis.segment_lists.DIRECT_CONDITIONAL_FUNCTION_DEFINITION,
+      statements = results.statement_analysis.statement_lists.DIRECT_CONDITIONAL_FUNCTION_DEFINITION,
+    }
   end
 end
 
@@ -3421,6 +3435,7 @@ return {
   name_types = name_types,
   outputs = {
     file_local = {
+      "direct_conditional_function_definitions",
       "function_and_variant_definitions",
       "statements",
     },

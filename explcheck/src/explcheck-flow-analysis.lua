@@ -1954,6 +1954,31 @@ local function determine_return_values(states, _, _)
   end
 end
 
+-- Report any issues related to the expandability analysis.
+local function report_return_value_issues(states, file_number, _)
+  local state = states[file_number]
+
+  local content = state.content
+  local results = state.results
+  local issues = state.issues
+
+  for segment_number, segment in ipairs(results.direct_conditional_function_definitions.segments) do
+    local statement = results.direct_conditional_function_definitions.statements[segment_number]
+    local part_number = segment.location.part_number
+    local tokens = results.tokens[part_number]
+
+    local call_range_to_token_range = get_call_range_to_token_range(segment.calls, #tokens)
+    local token_range_to_byte_range = get_token_range_to_byte_range(tokens, #content)
+
+    if not statement.maybe_returns_true and not statement.maybe_returns_false then
+      local token_range = call_range_to_token_range(statement.call_range)
+      local byte_range = token_range_to_byte_range(token_range)
+      local context = format_csname(statement.defined_csname.transcript)
+      issues:add("e513", "conditional function with no return value", byte_range, context)
+    end
+  end
+end
+
 -- For each segment, determine the minimum reaching nesting depth from other segments.
 local function determine_min_reaching_nesting_depth(states, _, _)
   -- Determine the minimum reaching nesting depth once for all files in the file group, not just individual files.
@@ -2315,6 +2340,7 @@ return {
     determine_expandability,
     report_expandability_issues,
     determine_return_values,
+    report_return_value_issues,
     determine_min_reaching_nesting_depth,
     report_reaching_definition_issues,
   },
