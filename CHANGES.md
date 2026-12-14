@@ -4,6 +4,19 @@
 
 ### explcheck v0.26.0
 
+#### Fixes
+
+This version of explcheck has fixed the following problems:
+
+- In the expandability analysis, correctly handle replacement-text segments
+  with multiple parent statements. (#240)
+
+  Previously, if the replacement text of a conditional function or predicate
+  definition lost expandability, this change would only propagate to segments
+  using the last control sequence defined by the corresponding
+  `\prg_new_conditional:` statement rather than to segments using any of
+  the defined control sequences.
+
 #### Warnings and errors
 
 This version of explcheck has made the following changes to the document titled
