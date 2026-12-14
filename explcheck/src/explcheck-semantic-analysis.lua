@@ -3413,7 +3413,7 @@ return {
     },
     group_wide = {
       "definite_function_calls",
-    }
+    },
   },
   statement_types = statement_types,
   statement_confidences = statement_confidences,
