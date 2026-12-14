@@ -3396,6 +3396,11 @@ local function update_maybe_return_estimates(states, file_number, _)
       assert(statement.type == OTHER_STATEMENT)
       local segment = results.statement_analysis.segment_lists.OTHER_STATEMENT[statement_number]
       segment.maybe_returns_true, segment.maybe_returns_false = true, true
+      -- For replacement text segments, also update the estimate for the parent function definition statement(s).
+      for _, parent_statement in ipairs(segment.parent_statements or {}) do
+        parent_statement.maybe_returns_true = true
+        parent_statement.maybe_returns_false = true
+      end
     end
   end
 end
