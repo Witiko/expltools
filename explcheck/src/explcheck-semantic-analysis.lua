@@ -1722,7 +1722,7 @@ local function analyze_group_wide_statements(states, _, options)
           table.insert(statement_lists[category], statement)
         end
         if specification.has_segment_list then
-          table.insert(segment_lists[category], statement)
+          table.insert(segment_lists[category], segment)
         end
         if specification.has_index then
           local index = text_name_indexes[category]
