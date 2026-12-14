@@ -2694,6 +2694,7 @@ local function _determine_expandability_for_type(
   end
 end
 
+-- Determine the expandability of function definitions and segments for a specific expansion context type.
 -- Solve separately for each notion of expandability.
 local function _determine_expandability(...)
   for _, expansion_context_type in ipairs(expansion_context_types) do
@@ -3386,8 +3387,8 @@ local function determine_maybe_multiply_defined_functions(states, file_number, _
   end
 end
 
--- Strengthen the estimate of whether a segment might return a value for all unrecognized statements.
-local function strengthen_maybe_return_estimates(states, file_number, _)
+-- Strengthen the return-value estimates for all segments that contain unrecognized statements.
+local function determine_return_values(states, file_number, _)
   assert(states.results.statement_analysis ~= nil)
 
   local state = states[file_number]
@@ -3412,8 +3413,8 @@ end
 return {
   determine_expandability = _determine_expandability,
   format_expandability_reason = format_expandability_reason,
-  get_function_definitions = get_function_definitions,
   get_function_calls = get_function_calls,
+  get_function_definitions = get_function_definitions,
   is_confused = is_confused,
   name = "semantic analysis",
   name_types = name_types,
@@ -3441,6 +3442,6 @@ return {
     determine_maybe_multiply_declared_variables,
     determine_maybe_multiply_defined_functions,
     determine_maybe_used_functions_and_variables,
-    strengthen_maybe_return_estimates,
+    determine_return_values,
   },
 }

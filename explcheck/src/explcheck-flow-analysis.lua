@@ -19,6 +19,8 @@ local get_call_range_to_token_range = syntactic_analysis.get_call_range_to_token
 
 local _determine_expandability = semantic_analysis.determine_expandability
 local format_expandability_reason = semantic_analysis.format_expandability_reason
+local _get_function_calls = semantic_analysis.get_function_calls
+local _get_function_definitions = semantic_analysis.get_function_definitions
 local name_types = semantic_analysis.name_types
 local statement_types = semantic_analysis.statement_types
 local statement_subtypes = semantic_analysis.statement_subtypes
@@ -1834,6 +1836,124 @@ local function report_expandability_issues(states, file_number, _)
   end
 end
 
+-- Determine the return values of function definitions and segments, using function call edges, for a specific return
+-- value type.
+local function determine_return_values_for_type(states, return_value_type)
+  assert(states.results.drew_dynamic_edges)
+
+  local function get_function_definitions(...)
+    return _get_function_definitions(states, ...)
+  end
+
+  local function get_function_definitions_for(...)
+    return get_edge_based_function_definitions_for(states, ...)
+  end
+
+  local function get_function_calls(...)
+    return _get_function_calls(states, ...)
+  end
+
+  local objects, dependents = {}, {}
+
+  -- Record an object whose return-value estimates may be strengthened.
+  local function add_object(object)
+    assert(object[return_value_type] ~= nil)
+    objects[object] = true
+  end
+
+  -- Record a dependency along which return-value estimates propagate.
+  local function add_dependency(object, dependent)
+    assert(objects[object] ~= nil)
+    assert(objects[dependent] ~= nil)
+    if dependents[object] == nil then
+      dependents[object] = {}
+    end
+    dependents[object][dependent] = true
+  end
+
+  -- Record all function (variant) definitions.
+  for statement in get_function_definitions() do
+    add_object(statement)
+  end
+
+  -- Record dependencies between function (variant) definitions.
+  for statement in get_function_definitions() do
+    if (
+      statement.type == FUNCTION_VARIANT_DEFINITION or
+      statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
+    ) then
+      -- Propagate estimates from potential base function definitions.
+      local has_base_function_definitions = false
+      for other_statement in get_function_definitions_for(statement) do
+        add_dependency(other_statement, statement)
+        has_base_function_definitions = true
+      end
+      if not has_base_function_definitions then
+        statement[return_value_type] = true
+      end
+    end
+  end
+
+
+  -- Record function calls and their dependencies.
+  for segment, statement in get_function_calls() do
+    if not objects[segment] then
+      add_object(segment)
+
+      -- Propagate estimates from replacement-text segments to their parent function definitions.
+      for _, other_statement in ipairs(segment.parent_statements or {}) do
+        add_dependency(segment, other_statement)
+      end
+    end
+
+    -- Propagate estimates from potential function definitions to calling segments.
+    local has_function_definitions = false
+    for other_statement in get_function_definitions_for(statement) do
+      if not other_statement.is_conditional then
+        add_dependency(other_statement, segment)
+      end
+      has_function_definitions = true
+    end
+    if not has_function_definitions then
+      segment[return_value_type] = true
+    end
+  end
+
+  local worklist = {}
+
+  -- Seed the worklist with positive estimates.
+  for object in pairs(objects) do
+    if object[return_value_type] then
+      table.insert(worklist, object)
+    end
+  end
+
+  -- Propagate positive estimates to dependent objects.
+  while #worklist > 0 do
+    local object = table.remove(worklist)
+    for dependent in pairs(dependents[object] or {}) do
+      if not dependent[return_value_type] then
+        dependent[return_value_type] = true
+        table.insert(worklist, dependent)
+      end
+    end
+  end
+end
+
+-- Determine the return values of function definitions and segments, using function call edges.
+-- Solve separately for each return value type.
+local function determine_return_values(states, _, _)
+  -- Estimate return values once for all files in the file group.
+  if states.results.determined_return_values ~= nil then
+    return
+  end
+  states.results.determined_return_values = true
+
+  for _, return_value_type in ipairs({"maybe_returns_true", "maybe_returns_false"}) do
+    determine_return_values_for_type(states, return_value_type)
+  end
+end
+
 -- For each segment, determine the minimum reaching nesting depth from other segments.
 local function determine_min_reaching_nesting_depth(states, _, _)
   -- Determine the minimum reaching nesting depth once for all files in the file group, not just individual files.
@@ -2194,6 +2314,7 @@ return {
     draw_group_wide_dynamic_edges,
     determine_expandability,
     report_expandability_issues,
+    determine_return_values,
     determine_min_reaching_nesting_depth,
     report_reaching_definition_issues,
   },
