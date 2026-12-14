@@ -1727,7 +1727,7 @@ local function analyze_group_wide_statements(states, _, options)
 
   -- For each category that matches the statement, append it to the per-file list (if the category has one) and
   -- to the group-wide name-keyed index (if the category has one).
-  local function record_statement(statement_lists, segment_lists, text_name_indexes, statement)
+  local function record_statement(statement_lists, segment_lists, text_name_indexes, segment, statement)
     for category, specification in pairs(statement_category_specifications) do
       if specification.match(statement) then
         if specification.has_statement_list then
@@ -2282,6 +2282,7 @@ local function analyze_group_wide_statements(states, _, options)
           results.statement_analysis.statement_lists,
           results.statement_analysis.segment_lists,
           states.results.statement_analysis.text_name_indexes,
+          segment,
           statement
         )
         -- Record control sequence name usage and definitions in unanalyzed arguments.
