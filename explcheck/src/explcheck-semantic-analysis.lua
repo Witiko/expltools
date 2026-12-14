@@ -1738,6 +1738,7 @@ local function analyze_group_wide_statements(states, _, options)
         end
         if specification.has_statement_list and specification.has_segment_list then
           assert(#statement_lists[category] == #segment_lists[category])
+        end
         if specification.has_index then
           local index = text_name_indexes[category]
           assert(specification.get_name ~= nil)
