@@ -1684,21 +1684,10 @@ local function analyze_group_wide_statements(states, _, options)
       match = function(statement)
         return statement.type == OTHER_STATEMENT
       end,
-      has_statement_list = true,
       has_segment_list = true,
+      has_statement_list = true,
     },
   }
-
-  -- Initialize empty statement lists for each statement category that maintains a list.
-  local function new_statement_category_statement_lists()
-    local statement_lists = {}
-    for category, specification in pairs(statement_category_specifications) do
-      if specification.has_statement_list then
-        statement_lists[category] = {}
-      end
-    end
-    return statement_lists
-  end
 
   -- Initialize empty segment lists for each statement category that maintains a list.
   local function new_statement_category_segment_lists()
@@ -1709,6 +1698,17 @@ local function analyze_group_wide_statements(states, _, options)
       end
     end
     return segment_lists
+  end
+
+  -- Initialize empty statement lists for each statement category that maintains a list.
+  local function new_statement_category_statement_lists()
+    local statement_lists = {}
+    for category, specification in pairs(statement_category_specifications) do
+      if specification.has_statement_list then
+        statement_lists[category] = {}
+      end
+    end
+    return statement_lists
   end
 
   -- Initialize empty text name indices for each statement category that maintains an index.
@@ -1727,14 +1727,14 @@ local function analyze_group_wide_statements(states, _, options)
   local function record_statement(statement_lists, segment_lists, text_name_indexes, segment, statement)
     for category, specification in pairs(statement_category_specifications) do
       if specification.match(statement) then
-        if specification.has_statement_list then
-          table.insert(statement_lists[category], statement)
-        end
         if specification.has_segment_list then
           table.insert(segment_lists[category], segment)
         end
+        if specification.has_statement_list then
+          table.insert(statement_lists[category], statement)
+        end
         if specification.has_statement_list and specification.has_segment_list then
-          assert(#statement_lists[category] == #segment_lists[category])
+          assert(#segment_lists[category] == #statement_lists[category])
         end
         if specification.has_index then
           local index = text_name_indexes[category]
