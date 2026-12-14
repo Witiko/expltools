@@ -1588,7 +1588,7 @@ local function analyze_group_wide_statements(states, _, options)
       get_name = function(statement)
         return statement.defined_csname
       end,
-      has_list = true,
+      has_statement_list = true,
       has_index = true,
     },
     NON_REDEFINING_DEFINITION_OR_UNDEFINITION = {
@@ -1606,7 +1606,7 @@ local function analyze_group_wide_statements(states, _, options)
           return statement.defined_csname
         end
       end,
-      has_list = true,
+      has_statement_list = true,
       has_index = true,
     },
     DIRECT_FUNCTION_DEFINITION = {
@@ -1614,7 +1614,7 @@ local function analyze_group_wide_statements(states, _, options)
         return statement.type == FUNCTION_DEFINITION
           and statement.subtype == FUNCTION_DEFINITION_DIRECT
       end,
-      has_list = true,
+      has_statement_list = true,
     },
     UNPROTECTED_DIRECT_FUNCTION_DEFINITION = {
       match = function(statement)
@@ -1622,14 +1622,14 @@ local function analyze_group_wide_statements(states, _, options)
           and statement.subtype == FUNCTION_DEFINITION_DIRECT
           and not statement.is_protected
       end,
-      has_list = true,
+      has_statement_list = true,
     },
     FUNCTION_VARIANT_OR_INDIRECT_DEFINITION = {
       match = function(statement)
         return statement.type == FUNCTION_VARIANT_DEFINITION
           or statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
       end,
-      has_list = true,
+      has_statement_list = true,
     },
     CALL_OR_INDIRECT_DEFINITION_OR_VARIABLE_USE = {
       match = function(statement)
@@ -1638,7 +1638,7 @@ local function analyze_group_wide_statements(states, _, options)
           or statement.type == VARIABLE_USE
           or statement.type == VARIABLE_DEFINITION and statement.subtype == VARIABLE_DEFINITION_INDIRECT
       end,
-      has_list = true,
+      has_statement_list = true,
     },
     VARIABLE_DECLARATION = {
       match = function(statement)
@@ -1647,7 +1647,7 @@ local function analyze_group_wide_statements(states, _, options)
       get_name = function(statement)
         return statement.declared_csname
       end,
-      has_list = true,
+      has_statement_list = true,
       has_index = true,
     },
     DECLARATION_DEFINITION_AND_UNDEFINITION = {
@@ -1669,17 +1669,34 @@ local function analyze_group_wide_statements(states, _, options)
       end,
       has_index = true,
     },
+    OTHER_STATEMENT = {
+      match = function(statement)
+        return statement.type == OTHER_STATEMENT
+      end,
+      has_segment_list = true,
+    },
   }
 
   -- Initialize empty statement lists for each statement category that maintains a list.
   local function new_statement_category_statement_lists()
     local statement_lists = {}
     for category, specification in pairs(statement_category_specifications) do
-      if specification.has_list then
+      if specification.has_statement_list then
         statement_lists[category] = {}
       end
     end
     return statement_lists
+  end
+
+  -- Initialize empty segment lists for each statement category that maintains a list.
+  local function new_statement_category_segment_lists()
+    local segment_lists = {}
+    for category, specification in pairs(statement_category_specifications) do
+      if specification.has_segment_list then
+        segment_lists[category] = {}
+      end
+    end
+    return segment_lists
   end
 
   -- Initialize empty text name indices for each statement category that maintains an index.
@@ -1695,11 +1712,14 @@ local function analyze_group_wide_statements(states, _, options)
 
   -- For each category that matches the statement, append it to the per-file list (if the category has one) and
   -- to the group-wide name-keyed index (if the category has one).
-  local function record_statement(statement_lists, text_name_indexes, statement)
+  local function record_statement(statement_lists, segment_lists, text_name_indexes, statement)
     for category, specification in pairs(statement_category_specifications) do
       if specification.match(statement) then
-        if specification.has_list then
+        if specification.has_statement_list then
           table.insert(statement_lists[category], statement)
+        end
+        if specification.has_segment_list then
+          table.insert(segment_lists[category], statement)
         end
         if specification.has_index then
           local index = text_name_indexes[category]
@@ -1784,6 +1804,7 @@ local function analyze_group_wide_statements(states, _, options)
     results.statement_analysis = {
       -- Per-category per-file lists.
       statement_lists = new_statement_category_statement_lists(),
+      segment_lists = new_statement_category_segment_lists(),
 
       -- Auxiliary statement-keyed side-index for unprotected direct function definitions.
       unprotected_direct_function_definition_byte_range_index = {},
@@ -2239,7 +2260,12 @@ local function analyze_group_wide_statements(states, _, options)
           error('Unexpected statement type "' .. statement.type .. '"')
         end
         -- Record the statement into all matching group-wide categories.
-        record_statement(results.statement_analysis.statement_lists, states.results.statement_analysis.text_name_indexes, statement)
+        record_statement(
+          results.statement_analysis.statement_lists,
+          results.statement_analysis.segment_lists,
+          states.results.statement_analysis.text_name_indexes,
+          statement
+        )
         -- Record control sequence name usage and definitions in unanalyzed arguments.
         for _, call in statement.call_range:enumerate(segment.calls) do
           for _, argument in ipairs(call.arguments or {}) do
@@ -3283,6 +3309,20 @@ local function determine_maybe_multiply_defined_functions(states, file_number, _
   end
 end
 
+-- Mark every segment that contains unrecognized statements a potentially returning a value.
+local function update_maybe_return_estimates(states, file_number, _)
+  assert(states.results.statement_analysis ~= nil)
+
+  local state = states[file_number]
+
+  local results = state.results
+  assert(results.statement_analysis ~= nil)
+
+  for _, segment in ipairs(results.statement_analysis.segment_lists.OTHER_STATEMENT) do
+    segment.maybe_returns_true, segment.maybe_returns_false = true, true
+  end
+end
+
 return {
   determine_expandability = _determine_expandability,
   format_expandability_reason = format_expandability_reason,
@@ -3309,5 +3349,6 @@ return {
     determine_maybe_multiply_declared_variables,
     determine_maybe_multiply_defined_functions,
     determine_maybe_used_functions_and_variables,
+    update_maybe_return_estimates,
   },
 }
