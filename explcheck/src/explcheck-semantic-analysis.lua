@@ -2315,6 +2315,9 @@ local function detect_user_defined_function_calls(states, file_number, _)
   if states.results.statement_analysis.statement_lists == nil then
     states.results.statement_analysis.statement_lists = {}
   end
+  if states.results.statement_analysis.statement_lists.FUNCTION_CALL == nil then
+    states.results.statement_analysis.statement_lists.FUNCTION_CALL = {}
+  end
   if states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALL == nil then
     states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALL = {}
   end
@@ -2335,8 +2338,9 @@ local function detect_user_defined_function_calls(states, file_number, _)
       }
       statement.expandability = new_expandability()  -- later weakened by `determine_expandability()`
       -- If there are any definite function definitions, index the function call and its segment.
+      local segment_and_statement = {segment, statement}
+      table.insert(states.results.statement_analysis.statement_lists.FUNCTION_CALL, segment_and_statement)
       if states.results.statement_analysis.defined_csname_texts[csname] then
-        local segment_and_statement = {segment, statement}
         table.insert(states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALL, segment_and_statement)
         if states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname] == nil then
           states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname] = {}
@@ -2703,7 +2707,7 @@ local function _determine_expandability(...)
   _determine_expandability_for_type(nil, ...)
 end
 
--- Produce all indirect/variant definitions relevant for the expandability analysis.
+-- Produce all indirect/variant definitions.
 local function get_function_definitions(states)
   local file_number, statement_number = 1, 0
   return function()
@@ -2789,11 +2793,10 @@ local function get_name_based_function_definitions_for(states, statement)
   end
 end
 
--- Produce all function calls relevant for the expandability analysis.
-local function get_function_calls(states)
-  assert(states.results.definite_function_calls ~= nil)
-
-  local segments_and_statements = states.results.definite_function_calls
+-- Produce all (definite) function calls.
+local function get_function_calls(states, only_definite)
+  local segments_and_statements = states.results[only_definite and "definite_function_calls" or "function_calls"]
+  assert(segments_and_statements ~= nil)
   if #segments_and_statements == 0 then
     return empty_iterator
   end
@@ -2853,16 +2856,21 @@ local function determine_expandability(states, _, _)
 
   -- Persistently store the analysis results required by the expandability analysis.
   assert(states.results.statement_analysis ~= nil)
+  states.results.function_calls = states.results.statement_analysis.statement_lists.FUNCTION_CALL
   states.results.definite_function_calls = states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALL
   for _, state in ipairs(states) do
     local results = state.results
     results.function_and_variant_definitions = results.statement_analysis.statement_lists.FUNCTION_AND_VARIANT_DEFINITION
   end
 
+  local function _get_function_calls(states)
+    return get_function_calls(states, true)
+  end
+
   return _determine_expandability(
     get_function_definitions,
     get_name_based_function_definitions_for,
-    get_function_calls,
+    _get_function_calls,
     get_name_based_function_calls_for,
     states
   )
@@ -3425,6 +3433,7 @@ return {
     },
     group_wide = {
       "definite_function_calls",
+      "function_calls",
     },
   },
   statement_types = statement_types,

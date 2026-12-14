@@ -1850,7 +1850,7 @@ local function determine_return_values_for_type(states, return_value_type)
   end
 
   local function get_function_calls()
-    return _get_function_calls(states)
+    return _get_function_calls(states, false)
   end
 
   local objects, dependents = {}, {}
