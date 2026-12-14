@@ -53,6 +53,12 @@ integration (CI):
 - Always run all checks in scheduled CI runs. (f4f215f)
 - Run all code checks after the third-party submodules have been updated. (b7ae156)
 - Run all checks after the workflow file has been updated. (d39cde0)
+- Downgrade the `automatic-review.yml` workflow to
+  `anthropics/claude-code-action@v1.0.247`. (77ef74e)
+
+  According to <https://github.com/anthropics/claude-code-action/issues/1901>,
+  this might fix the issue of the workflow failing with "Credit balance too
+  low" when an account with promotional credits is used.
 
 ## expltools 2026-11-23
 
