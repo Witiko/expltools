@@ -2424,20 +2424,20 @@ local function _determine_expandability_for_type(
   -- luacheck: pop
   states
 )
-  local function get_function_definitions(...)
-    return _get_function_definitions(states, ...)
+  local function get_function_definitions()
+    return _get_function_definitions(states)
   end
 
-  local function get_function_definitions_for(...)
-    return _get_function_definitions_for(states, ...)
+  local function get_function_definitions_for(statement)
+    return _get_function_definitions_for(states, statement)
   end
 
-  local function get_function_calls(...)
-    return _get_function_calls(states, ...)
+  local function get_function_calls()
+    return _get_function_calls(states)
   end
 
-  local function get_function_calls_for(...)
-    return _get_function_calls_for(states, ...)
+  local function get_function_calls_for(statement)
+    return _get_function_calls_for(states, statement)
   end
 
   local changed_statement_list, changed_statement_index = {}, {}

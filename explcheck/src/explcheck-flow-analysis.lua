@@ -1841,16 +1841,16 @@ end
 local function determine_return_values_for_type(states, return_value_type)
   assert(states.results.drew_dynamic_edges)
 
-  local function get_function_definitions(...)
-    return _get_function_definitions(states, ...)
+  local function get_function_definitions()
+    return _get_function_definitions(states)
   end
 
-  local function get_function_definitions_for(...)
-    return get_edge_based_function_definitions_for(states, ...)
+  local function get_function_definitions_for(statement)
+    return get_edge_based_function_definitions_for(states, statement)
   end
 
-  local function get_function_calls(...)
-    return _get_function_calls(states, ...)
+  local function get_function_calls()
+    return _get_function_calls(states)
   end
 
   local objects, dependents = {}, {}
