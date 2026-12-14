@@ -1542,6 +1542,9 @@ local function collect_statements(states, file_number, options)
         table.insert(statements, statement)
       elseif call.type == OTHER_TOKENS then  -- other tokens
         local statement_subtype, confidence = classify_tokens(tokens, call.token_range)
+        if statement_subtype == OTHER_TOKENS_COMPLEX then
+          segment.maybe_return_true, segment.maybe_return_false = true, true
+        end
         local statement = {
           type = OTHER_TOKENS,
           subtype = statement_subtype,
