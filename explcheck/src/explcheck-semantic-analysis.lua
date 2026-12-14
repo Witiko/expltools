@@ -76,6 +76,7 @@ local statement_types = {
   VARIABLE_USE = "variable or constant use",
   MESSAGE_DEFINITION = "message definition",
   MESSAGE_USE = "message use",
+  CONDITIONAL_FUNCTION_RETURN = "conditional function return",
   OTHER_STATEMENT = "other statement",
   OTHER_TOKENS = OTHER_TOKENS,
 }
@@ -92,6 +93,8 @@ local VARIABLE_USE = statement_types.VARIABLE_USE
 local MESSAGE_DEFINITION = statement_types.MESSAGE_DEFINITION
 local MESSAGE_USE = statement_types.MESSAGE_USE
 
+local CONDITIONAL_FUNCTION_RETURN = statement_types.CONDITIONAL_FUNCTION_RETURN
+
 local OTHER_STATEMENT = statement_types.OTHER_STATEMENT
 assert(OTHER_TOKENS == statement_types.OTHER_TOKENS)
 
@@ -104,10 +107,14 @@ local statement_subtypes = {
     DIRECT = "direct " .. VARIABLE_DEFINITION,
     INDIRECT = "indirect " .. VARIABLE_DEFINITION,
   },
+  CONDITIONAL_FUNCTION_RETURN = {
+    TRUE = "true " .. CONDITIONAL_FUNCTION_RETURN,
+    FALSE = "false " .. CONDITIONAL_FUNCTION_RETURN,
+  },
   OTHER_TOKENS = {
     SIMPLE = "block of other simple tokens",
     COMPLEX = "block of other complex tokens",
-  }
+  },
 }
 
 local FUNCTION_DEFINITION_DIRECT = statement_subtypes.FUNCTION_DEFINITION.DIRECT
@@ -115,6 +122,9 @@ local FUNCTION_DEFINITION_INDIRECT = statement_subtypes.FUNCTION_DEFINITION.INDI
 
 local VARIABLE_DEFINITION_DIRECT = statement_subtypes.VARIABLE_DEFINITION.DIRECT
 local VARIABLE_DEFINITION_INDIRECT = statement_subtypes.VARIABLE_DEFINITION.INDIRECT
+
+local CONDITIONAL_FUNCTION_RETURN_TRUE = statement_subtypes.CONDITIONAL_FUNCTION_RETURN.TRUE
+local CONDITIONAL_FUNCTION_RETURN_FALSE = statement_subtypes.CONDITIONAL_FUNCTION_RETURN.FALSE
 
 local OTHER_TOKENS_SIMPLE = statement_subtypes.OTHER_TOKENS.SIMPLE
 local OTHER_TOKENS_COMPLEX = statement_subtypes.OTHER_TOKENS.COMPLEX
@@ -747,6 +757,8 @@ local function collect_statements(states, file_number, options)
 
         local message_definition
         local message_use
+
+        local conditional_function_return
 
         -- Process a function variant definition.
         function_variant_definition = lpeg.match(parsers.expl3_function_variant_definition_csname, call.csname)
@@ -1494,6 +1506,33 @@ local function collect_statements(states, file_number, options)
           goto continue
         end
 
+        -- Process a conditional function return.
+        conditional_function_return = lpeg.match(parsers.expl3_conditional_function_return_csname, call.csname)
+        if conditional_function_return ~= nil then
+          -- determine the subtype
+          local subtype
+          if conditional_function_return == true then
+            subtype = CONDITIONAL_FUNCTION_RETURN_TRUE
+            segment.maybe_return_true = true
+          elseif conditional_function_return == false then
+            subtype = CONDITIONAL_FUNCTION_RETURN_FALSE
+            segment.maybe_return_false = true
+          else
+            error(string.format('Unexpected conditional function return subtype "%s"', conditional_function_return))
+          end
+          assert(subtype ~= nil)
+
+          local statement = {
+            type = CONDITIONAL_FUNCTION_RETURN,
+            call_range = call_range,
+            confidence = DEFINITELY,
+            -- The following attributes are specific to the type.
+            subtype = subtype,
+          }
+          table.insert(statements, statement)
+          goto continue
+        end
+
         ::other_statement::
         local statement = {
           type = OTHER_STATEMENT,
@@ -2183,6 +2222,8 @@ local function analyze_group_wide_statements(states, _, options)
               process_argument_tokens(argument)
             end
           end
+        -- Process a conditional function return.
+        elseif statement.type == CONDITIONAL_FUNCTION_RETURN then
         -- Process a block of unrecognized tokens.
         elseif statement.type == OTHER_TOKENS then
           -- Record control sequence name usage by scanning all control sequence tokens.
