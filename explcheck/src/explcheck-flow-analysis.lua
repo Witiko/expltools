@@ -1983,7 +1983,7 @@ local function determine_return_values(states, _, _)
   end
 end
 
--- Report any issues related to the expandability analysis.
+-- Report any issues related to the return-value analysis.
 local function report_return_value_issues(states, file_number, _)
   local state = states[file_number]
 
