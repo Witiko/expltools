@@ -44,6 +44,7 @@ local OTHER_TOKENS = call_types.OTHER_TOKENS
 local STANDALONE_VARIABLE = call_types.STANDALONE_VARIABLE
 
 local BOOLEAN_EXPRESSION = segment_types.BOOLEAN_EXPRESSION
+local TF_TYPE_ARGUMENTS = segment_types.TF_TYPE_ARGUMENTS
 
 local new_segment_types = {
   REPLACEMENT_TEXT = "function definition replacement text",
@@ -1574,6 +1575,26 @@ local function collect_statements(states, file_number, options)
   while segment_number <= #results.segments do
     local segment = results.segments[segment_number]
     segment.statements = get_statements(segment)  -- may produce new segments in `results.segments`
+
+    -- In segments that contain T- or F-type branches, associate the statements with these branches.
+    if segment.has_nested_tf_branch_segments then
+      for _, statement in ipairs(segment.statements) do
+        for _, call in statement.call_range:enumerate(segment.calls) do
+          for _, argument in ipairs(call.arguments or {}) do
+            if argument.segment_number ~= nil then
+              local nested_segment = results.segments[argument.segment_number]
+              if nested_segment.type == TF_TYPE_ARGUMENTS then
+                if statement.tf_branch_segments == nil then
+                  statement.tf_branch_segments = {}
+                end
+                table.insert(statement.tf_branch_segments, nested_segment)
+              end
+            end
+          end
+        end
+      end
+    end
+
     segment_number = segment_number + 1
   end
 end
@@ -3422,9 +3443,9 @@ local function strengthen_return_value_estimates(states, file_number, _)
     end
   end
 
-  -- Strengthen the estimates for all segments that contain unrecognized statements.
+  -- Strengthen the estimates for all segments that contain unrecognized statements without T- or F-branches.
   for statement_number, statement in ipairs(results.statement_analysis.statement_lists.OTHER_STATEMENT) do
-    if statement.type ~= FUNCTION_CALL then
+    if statement.type ~= FUNCTION_CALL and statement.tf_branch_segments == nil then
       assert(statement.type == OTHER_STATEMENT)
       local segment = results.statement_analysis.segment_lists.OTHER_STATEMENT[statement_number]
       segment.maybe_returns_true, segment.maybe_returns_false = true, true
