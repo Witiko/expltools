@@ -2786,7 +2786,7 @@ local function _determine_expandability_for_type(
     local maybe_restricted_expandable = support.maybe_restricted_expandable > 0
 
     -- With no support for a property, every explicit reachable branch witnesses its loss.
-    local reason = {type = SEGMENT, payload = support. representative}
+    local reason = {type = SEGMENT, payload = support.representative}
     local statement = support.statement
     if statement.type == FUNCTION_CALL then
       local statement_estimate = statement.expandability:get_estimate(expansion_context_type)
