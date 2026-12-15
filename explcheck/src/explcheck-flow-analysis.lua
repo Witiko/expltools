@@ -13,7 +13,6 @@ local format_csname = lexical_analysis.format_csname
 local get_token_range_to_byte_range = lexical_analysis.get_token_range_to_byte_range
 
 local expansion_context_types = syntactic_analysis.expansion_context_types
-local segment_types = syntactic_analysis.segment_types
 local segment_subtypes = syntactic_analysis.segment_subtypes
 local get_call_range_to_token_range = syntactic_analysis.get_call_range_to_token_range
 
@@ -21,13 +20,16 @@ local _determine_expandability = semantic_analysis.determine_expandability
 local format_expandability_reason = semantic_analysis.format_expandability_reason
 local _get_function_calls = semantic_analysis.get_function_calls
 local _get_function_definitions = semantic_analysis.get_function_definitions
+local get_all_tf_branches = semantic_analysis.get_all_tf_branches
+local get_all_tf_branches_for = semantic_analysis.get_all_tf_branches_for
 local name_types = semantic_analysis.name_types
 local statement_types = semantic_analysis.statement_types
 local statement_subtypes = semantic_analysis.statement_subtypes
 
-local BOOLEAN_EXPRESSION = segment_types.BOOLEAN_EXPRESSION
-local PART = segment_types.PART
-local TF_TYPE_ARGUMENTS = segment_types.TF_TYPE_ARGUMENTS
+local BOOLEAN_EXPRESSION = syntactic_analysis.segment_types.BOOLEAN_EXPRESSION
+local PART = syntactic_analysis.segment_types.PART
+local TF_TYPE_ARGUMENTS = syntactic_analysis.segment_types.TF_TYPE_ARGUMENTS
+local REPLACEMENT_TEXT = semantic_analysis.segment_types.REPLACEMENT_TEXT
 
 local T_TYPE_ARGUMENTS = segment_subtypes.TF_TYPE_ARGUMENTS.T_TYPE_ARGUMENTS
 local F_TYPE_ARGUMENTS = segment_subtypes.TF_TYPE_ARGUMENTS.F_TYPE_ARGUMENTS
@@ -1771,6 +1773,19 @@ local function get_edge_based_function_calls_for(states, statement)
   end
 end
 
+-- Produce all potentially executable T- and F-branches.
+local function get_reachable_tf_branches(states)
+  -- TODO: For now, static branch edges do not distinguish feasible alternatives from infeasible ones.
+  return get_all_tf_branches(states)
+end
+
+-- Produce all potentially executable T- and F-branches of a conditional statement, and indicate whether an implicit
+-- expandable alternative must also be considered.
+local function get_reachable_tf_branches_for(states, statement)
+  -- TODO: For now, static branch edges do not distinguish feasible alternatives from infeasible ones.
+  return get_all_tf_branches_for(states, statement)
+end
+
 -- Determine the expandability of function definitions and segments, using function call edges to determine the correspondence
 -- between function (variant) definitions and function calls.
 local function determine_expandability(states, _, _)
@@ -1787,6 +1802,8 @@ local function determine_expandability(states, _, _)
     get_edge_based_function_definitions_for,
     get_reachable_function_calls,
     get_edge_based_function_calls_for,
+    get_reachable_tf_branches,
+    get_reachable_tf_branches_for,
     states
   )
 end
@@ -1853,13 +1870,11 @@ local function determine_return_values_for_type(states, return_value_type)
     return _get_function_calls(false, states)
   end
 
-  local objects, dependents = {}, {}
-
-  -- Record an object whose return-value estimates may be strengthened.
-  local function add_object(object)
-    assert(object[return_value_type] ~= nil)
-    objects[object] = true
+  local function get_tf_branches()
+    return get_reachable_tf_branches(states)
   end
+
+  local objects, dependents = {}, {}
 
   -- Record a dependency along which return-value estimates propagate.
   local function add_dependency(object, dependent)
@@ -1869,6 +1884,20 @@ local function determine_return_values_for_type(states, return_value_type)
       dependents[object] = {}
     end
     dependents[object][dependent] = true
+  end
+
+  -- Record an object whose return-value estimates may be strengthened.
+  local function add_object(object)
+    if objects[object] then
+      return
+    end
+    assert(object[return_value_type] ~= nil)
+    objects[object] = true
+    if object.type == REPLACEMENT_TEXT then
+      for _, parent_statement in ipairs(object.parent_statements) do
+        add_dependency(object, parent_statement)
+      end
+    end
   end
 
   -- Record all function (variant) definitions.
@@ -1894,17 +1923,17 @@ local function determine_return_values_for_type(states, return_value_type)
     end
   end
 
+  -- Propagate estimates from potentially executable branches to their enclosing segments.
+  for segment in get_tf_branches() do
+    assert(segment.parent_segment ~= nil)
+    add_object(segment)
+    add_object(segment.parent_segment)
+    add_dependency(segment, segment.parent_segment)
+  end
 
   -- Record function calls and their dependencies.
   for segment, statement in get_function_calls() do
-    if not objects[segment] then
-      add_object(segment)
-
-      -- Propagate estimates from replacement-text segments to their parent function definitions.
-      for _, other_statement in ipairs(segment.parent_statements or {}) do
-        add_dependency(segment, other_statement)
-      end
-    end
+    add_object(segment)
 
     -- Propagate estimates from potential function definitions to calling segments.
     local has_function_definitions = false
@@ -1914,7 +1943,7 @@ local function determine_return_values_for_type(states, return_value_type)
       end
       has_function_definitions = true
     end
-    if not has_function_definitions then
+    if not has_function_definitions and statement.tf_branch_segments == nil then
       segment[return_value_type] = true
     end
   end

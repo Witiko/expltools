@@ -32,6 +32,8 @@ local expansion_context_types = syntactic_analysis.expansion_context_types
 local call_types = syntactic_analysis.call_types
 local csname_origins = syntactic_analysis.csname_origins
 local segment_types = syntactic_analysis.segment_types
+local segment_subtypes = syntactic_analysis.segment_subtypes
+
 local add_segment = syntactic_analysis.add_segment
 local get_call_range_to_token_range = syntactic_analysis.get_call_range_to_token_range
 local transform_replacement_text_tokens = syntactic_analysis.transform_replacement_text_tokens
@@ -45,6 +47,9 @@ local STANDALONE_VARIABLE = call_types.STANDALONE_VARIABLE
 
 local BOOLEAN_EXPRESSION = segment_types.BOOLEAN_EXPRESSION
 local TF_TYPE_ARGUMENTS = segment_types.TF_TYPE_ARGUMENTS
+
+local T_TYPE_ARGUMENTS = segment_subtypes.TF_TYPE_ARGUMENTS.T_TYPE_ARGUMENTS
+local F_TYPE_ARGUMENTS = segment_subtypes.TF_TYPE_ARGUMENTS.F_TYPE_ARGUMENTS
 
 local new_segment_types = {
   REPLACEMENT_TEXT = "function definition replacement text",
@@ -2456,6 +2461,8 @@ local function _determine_expandability_for_type(
   _get_function_definitions_for,
   _get_function_calls,
   _get_function_calls_for,
+  _get_tf_branches,
+  _get_tf_branches_for,
   -- luacheck: pop
   states
 )
@@ -2475,8 +2482,18 @@ local function _determine_expandability_for_type(
     return _get_function_calls_for(states, statement)
   end
 
+  local function get_tf_branches()
+    return _get_tf_branches(states)
+  end
+
+  local function get_tf_branches_for(statement)
+    return _get_tf_branches_for(states, statement)
+  end
+
   local changed_statement_list, changed_statement_index = {}, {}
-  local aggregate_expandabilities, supports, parent_definitions = {}, {}, {}
+  local aggregate_expandabilities, parent_definitions = {}, {}
+  local changed_tf_branch_support_list, changed_tf_branch_support_index = {}, {}
+  local function_definition_supports, tf_branch_supports = {}, {}
 
   -- Enqueue a function (variant) definition only once until it has been processed.
   local function enqueue_function_definition(statement)
@@ -2493,6 +2510,14 @@ local function _determine_expandability_for_type(
     if not changed_statement_index[statement] then
       changed_statement_index[statement] = true
       table.insert(changed_statement_list, {statement, segment})
+    end
+  end
+
+  -- Enqueue a branch-support group only once until it has been processed.
+  local function enqueue_tf_branches(support)
+    if not changed_tf_branch_support_index[support] then
+      changed_tf_branch_support_index[support] = true
+      table.insert(changed_tf_branch_support_list, support)
     end
   end
 
@@ -2542,7 +2567,7 @@ local function _determine_expandability_for_type(
         table.insert(parent_definitions[other_statement], statement)
       end
       if has_base_function_definitions then
-        supports[statement] = support
+        function_definition_supports[statement] = support
       end
     end
   end
@@ -2569,7 +2594,42 @@ local function _determine_expandability_for_type(
       end
     end
     assert(has_function_definitions)
-    supports[statement] = support
+    function_definition_supports[statement] = support
+  end
+
+  -- Initialize the support counts for each statement's alternative branches.
+  for segment in get_tf_branches() do
+    assert(segment.parent_segment ~= nil)
+    assert(segment.parent_statements ~= nil)
+    for _, statement in ipairs(segment.parent_statements) do
+      if tf_branch_supports[statement] == nil then
+        local other_segments, has_implicit_branch = get_tf_branches_for(statement)
+        local support = {
+          statement = statement,
+          parent_segment = segment.parent_segment,
+          representative = segment,
+          branches = {},
+          maybe_fully_expandable = has_implicit_branch and 1 or 0,
+          maybe_restricted_expandable = has_implicit_branch and 1 or 0,
+        }
+        tf_branch_supports[statement] = support
+        for other_segment in other_segments do
+          assert(other_segment.parent_segment == segment.parent_segment)
+          assert(support.branches[other_segment] == nil)
+          support.branches[other_segment] = true
+          local estimate = other_segment.expandability:get_estimate(expansion_context_type)
+          if estimate.maybe_fully_expandable then
+            support.maybe_fully_expandable = support.maybe_fully_expandable + 1
+          end
+          if estimate.maybe_restricted_expandable then
+            support.maybe_restricted_expandable = support.maybe_restricted_expandable + 1
+          end
+        end
+        enqueue_tf_branches(support)
+      end
+      assert(tf_branch_supports[statement] ~= nil)
+      assert(tf_branch_supports[statement].branches[segment] ~= nil)
+    end
   end
 
   -- Initially prioritize function (variant) definitions over calls.
@@ -2592,7 +2652,7 @@ local function _determine_expandability_for_type(
 
   -- Weaken a function (variant) definition's aggregate estimate when no expandable base definition remains.
   local function update_function_definition(statement)
-    local support = supports[statement]
+    local support = function_definition_supports[statement]
     local statement_estimate = statement.expandability:get_estimate(expansion_context_type)
     local maybe_fully_expandable = statement_estimate.maybe_fully_expandable
     local maybe_restricted_expandable = statement_estimate.maybe_restricted_expandable
@@ -2627,7 +2687,7 @@ local function _determine_expandability_for_type(
 
     -- Reduce the support counts for dependent statements.
     local function reduce_support(other_statement)
-      local other_support = supports[other_statement]
+      local other_support = function_definition_supports[other_statement]
       assert(other_support ~= nil)
       if lost_full_expandability then
         other_support.maybe_fully_expandable = other_support.maybe_fully_expandable - 1
@@ -2651,13 +2711,58 @@ local function _determine_expandability_for_type(
     end
   end
 
-  -- Weaken a function call, its enclosing segment, and possibly the segment's parent definition.
-  local function update_function_call(segment, statement)
+  -- Weaken a segment and notify its parent definitions or branch group.
+  local function weaken_segment(segment, maybe_fully_expandable, maybe_restricted_expandable, reason)
     local segment_estimate = segment.expandability:get_estimate(expansion_context_type)
-    local statement_estimate = statement.expandability:get_estimate(expansion_context_type)
     assert(segment_estimate.maybe_fully_expandable ~= nil and segment_estimate.maybe_restricted_expandable ~= nil)
+    local lost_full_expandability = segment_estimate.maybe_fully_expandable and not maybe_fully_expandable
+    local lost_restricted_expandability = segment_estimate.maybe_restricted_expandable and not maybe_restricted_expandable
+    if not lost_full_expandability and not lost_restricted_expandability then
+      return
+    end
+    segment_estimate:weaken(maybe_fully_expandable, maybe_restricted_expandable, reason)
 
-    local support = supports[statement]
+    if segment.type == REPLACEMENT_TEXT then
+      assert(segment.parent_statements ~= nil)
+      for _, other_statement in ipairs(segment.parent_statements) do
+        assert(other_statement.type == FUNCTION_DEFINITION and other_statement.subtype == FUNCTION_DEFINITION_DIRECT)
+        local parent_estimate = other_statement.expandability:get_estimate(expansion_context_type)
+        local parent_definition_changed = (
+          parent_estimate.maybe_fully_expandable and not segment_estimate.maybe_fully_expandable or
+          parent_estimate.maybe_restricted_expandable and not segment_estimate.maybe_restricted_expandable
+        )
+        if parent_definition_changed then
+          parent_estimate:weaken_by(segment_estimate, {type = SEGMENT, payload = segment})
+          if aggregate_expandabilities[other_statement] ~= nil then
+            enqueue_function_definition(other_statement)
+          end
+        end
+      end
+    elseif segment.type == TF_TYPE_ARGUMENTS then
+      for _, statement in ipairs(segment.parent_statements or {}) do
+        local support = tf_branch_supports[statement]
+        if support ~= nil and support.branches[segment] then
+          if lost_full_expandability then
+            support.maybe_fully_expandable = support.maybe_fully_expandable - 1
+          end
+          if lost_restricted_expandability then
+            support.maybe_restricted_expandable = support.maybe_restricted_expandable - 1
+          end
+          assert(support.maybe_fully_expandable >= 0 and support.maybe_restricted_expandable >= 0)
+          if lost_full_expandability and support.maybe_fully_expandable == 0
+              or lost_restricted_expandability and support.maybe_restricted_expandable == 0 then
+            enqueue_tf_branches(support)
+          end
+        end
+      end
+    end
+  end
+
+  -- Weaken a function call and its enclosing segment when no expandable definition remains.
+  local function update_function_call(segment, statement)
+    local statement_estimate = statement.expandability:get_estimate(expansion_context_type)
+
+    local support = function_definition_supports[statement]
     assert(support ~= nil)
     if statement_estimate.maybe_fully_expandable and support.maybe_fully_expandable == 0 then
       statement_estimate:weaken(false, true, get_expandability_reason(statement, "maybe_fully_expandable"))
@@ -2666,65 +2771,49 @@ local function _determine_expandability_for_type(
       statement_estimate:weaken(true, false, get_expandability_reason(statement, "maybe_restricted_expandable"))
     end
 
-    local segment_changed = false
-    if segment_estimate.maybe_fully_expandable and not statement_estimate.maybe_fully_expandable
-      or segment_estimate.maybe_restricted_expandable and not statement_estimate.maybe_restricted_expandable
-    then
-      local expandability_reason = {
-        type = STATEMENT,
-        payload = statement,
-      }
-      if segment_estimate.maybe_fully_expandable and not statement_estimate.maybe_fully_expandable then
-        segment_estimate:weaken(false, true, expandability_reason)
-        segment_changed = true
-      end
-      if segment_estimate.maybe_restricted_expandable and not statement_estimate.maybe_restricted_expandable then
-        segment_estimate:weaken(true, false, expandability_reason)
-        segment_changed = true
-      end
-    end
-
-    if segment_changed and segment.type == REPLACEMENT_TEXT then
-      assert(segment.parent_statements ~= nil)
-      for _, other_statement in ipairs(segment.parent_statements) do
-        assert(other_statement.type == FUNCTION_DEFINITION and other_statement.subtype == FUNCTION_DEFINITION_DIRECT)
-        assert(aggregate_expandabilities[other_statement] ~= nil)
-        local parent_estimate = other_statement.expandability:get_estimate(expansion_context_type)
-        local parent_definition_changed = false
-        if parent_estimate.maybe_fully_expandable and not segment_estimate.maybe_fully_expandable
-          or parent_estimate.maybe_restricted_expandable and not segment_estimate.maybe_restricted_expandable
-        then
-          local expandability_reason = {
-            type = SEGMENT,
-            payload = segment,
-          }
-          if parent_estimate.maybe_fully_expandable and not segment_estimate.maybe_fully_expandable then
-            parent_estimate:weaken(false, true, expandability_reason)
-            parent_definition_changed = true
-          end
-          if parent_estimate.maybe_restricted_expandable and not segment_estimate.maybe_restricted_expandable then
-            parent_estimate:weaken(true, false, expandability_reason)
-            parent_definition_changed = true
-          end
-        end
-        if parent_definition_changed then
-          enqueue_function_definition(other_statement)
-        end
-      end
-    end
+    local reason = {type = STATEMENT, payload = statement}
+    weaken_segment(
+      segment,
+      statement_estimate.maybe_fully_expandable,
+      statement_estimate.maybe_restricted_expandable,
+      reason
+    )
   end
 
-  while #changed_statement_list > 0 do
-    local statement_and_segment = table.remove(changed_statement_list)
-    local statement, segment = table.unpack(statement_and_segment)
-    changed_statement_index[statement] = nil
-    if statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION then
-      update_function_definition(statement)
-    elseif statement.type == FUNCTION_CALL then
-      assert(segment ~= nil)
-      update_function_call(segment, statement)
+  -- Weaken a conditional statement and its enclosing segment when no expandable branch remains.
+  local function update_tf_branches(support)
+    local maybe_fully_expandable = support.maybe_fully_expandable > 0
+    local maybe_restricted_expandable = support.maybe_restricted_expandable > 0
+
+    -- With no support for a property, every explicit reachable branch witnesses its loss.
+    local reason = {type = SEGMENT, payload = support. representative}
+    local statement = support.statement
+    if statement.type == FUNCTION_CALL then
+      local statement_estimate = statement.expandability:get_estimate(expansion_context_type)
+      statement_estimate:weaken(maybe_fully_expandable, maybe_restricted_expandable, reason)
+    end
+    weaken_segment(support.parent_segment, maybe_fully_expandable, maybe_restricted_expandable, reason)
+  end
+
+  -- Process pending statement and branch-support updates until both worklists are empty.
+  while #changed_statement_list > 0 or #changed_tf_branch_support_list > 0 do
+    if #changed_statement_list > 0 then
+      local statement_and_segment = table.remove(changed_statement_list)
+      local statement, segment = table.unpack(statement_and_segment)
+      changed_statement_index[statement] = nil
+      if statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION then
+        update_function_definition(statement)
+      elseif statement.type == FUNCTION_CALL then
+        assert(segment ~= nil)
+        update_function_call(segment, statement)
+      else
+        error('Unexpected statement type "' .. statement.type .. '"')
+      end
     else
-      error('Unexpected statement type "' .. statement.type .. '"')
+      assert(#changed_tf_branch_support_list > 0)
+      local support = table.remove(changed_tf_branch_support_list)
+      changed_tf_branch_support_index[support] = nil
+      update_tf_branches(support)
     end
   end
 end
@@ -2738,54 +2827,20 @@ local function _determine_expandability(...)
   _determine_expandability_for_type(nil, ...)
 end
 
--- Produce all indirect/variant definitions.
+-- Produce all function (variant) definitions.
 local function get_function_definitions(states)
   local file_number, statement_number = 1, 0
   return function()
-
-    -- Advance to the next file.
-    local function next_file()
-      if file_number < #states then
+    while file_number <= #states do
+      local results = states[file_number].results
+      local statements = results.function_and_variant_definitions
+      assert(statements ~= nil)
+      statement_number = statement_number + 1
+      if statement_number > #statements then
         file_number, statement_number = file_number + 1, 0
-        return true
       else
-        assert(file_number == #states)
-        return false
+        return statements[statement_number]
       end
-    end
-
-    -- Advance to the next statement.
-    local function next_statement()
-      while true do
-        assert(file_number <= #states)
-        local state = states[file_number]
-        local other_statements = state.results.function_and_variant_definitions
-        if #other_statements == 0 then
-          if not next_file() then
-            return false
-          end
-        else
-          assert(#other_statements > 0)
-          if statement_number < #other_statements then
-            statement_number = statement_number + 1
-            local other_statement = other_statements[statement_number]
-            return true, other_statement
-          else
-            assert(statement_number == #other_statements)
-            if not next_file() then
-              return false
-            end
-          end
-        end
-      end
-    end
-
-    local has_next_statement, other_statement = next_statement()
-    if not has_next_statement then
-      return nil
-    else
-      assert(other_statement ~= nil)
-      return other_statement
     end
   end
 end
@@ -2876,6 +2931,54 @@ local function get_name_based_function_calls_for(states, statement)
   end
 end
 
+-- Produce all T- and F-branch segments with known parent statements.
+local function get_all_tf_branches(states)
+  local file_number, segment_number = 1, 0
+  return function()
+    while file_number <= #states do
+      local results = states[file_number].results
+      assert(results.segment_type_index ~= nil)
+      local segments = results.segment_type_index[TF_TYPE_ARGUMENTS] or {}
+      segment_number = segment_number + 1
+      if segment_number > #segments then
+        file_number, segment_number = file_number + 1, 0
+      else
+        local segment = segments[segment_number]
+        if segment.parent_statements ~= nil then
+          return segment
+        end
+      end
+    end
+  end
+end
+
+-- Produce all T- and F-branches of a conditional statement, and indicate whether an implicit expandable alternative
+-- must also be considered.
+local function get_all_tf_branches_for(_, statement)
+  assert(#statement.call_range == 1)
+  local segments = statement.tf_branch_segments
+  assert(segments ~= nil and #segments > 0)
+
+  -- Determine whether both T- and F-branches are specified or if there is an implicit expandable alternative.
+  local has_t_branch, has_f_branch = false, false
+  for _, segment in ipairs(segments) do
+    if segment.subtype == T_TYPE_ARGUMENTS then
+      has_t_branch = true
+    elseif segment.subtype == F_TYPE_ARGUMENTS then
+      has_f_branch = true
+    else
+      error('Unexpected segment subtype "' .. segment.subtype .. '"')
+    end
+  end
+  local has_implicit_branch = not has_t_branch or not has_f_branch
+
+  local segment_number = 0
+  return function()
+    segment_number = segment_number + 1
+    return segments[segment_number]
+  end, has_implicit_branch
+end
+
 -- Determine the expandability of function definitions and segments, using approximate name-based matching to determine
 -- the correspondence between function (variant) definitions and function calls.
 local function determine_expandability(states, _, _)
@@ -2903,6 +3006,8 @@ local function determine_expandability(states, _, _)
     get_name_based_function_definitions_for,
     _get_function_calls,
     get_name_based_function_calls_for,
+    get_all_tf_branches,
+    get_all_tf_branches_for,
     states
   )
 end
@@ -3455,8 +3560,10 @@ local function strengthen_return_value_estimates(states, file_number, _)
       local segment = results.statement_analysis.segment_lists.OTHER_STATEMENT[statement_number]
       segment.maybe_returns_true, segment.maybe_returns_false = true, true
       -- For replacement text segments, also update the estimate for the parent function definition statement(s).
-      for _, parent_statement in ipairs(segment.parent_statements or {}) do
-        parent_statement.maybe_returns_true, parent_statement.maybe_returns_false = true, true
+      if segment.type == REPLACEMENT_TEXT then
+        for _, parent_statement in ipairs(segment.parent_statements or {}) do
+          parent_statement.maybe_returns_true, parent_statement.maybe_returns_false = true, true
+        end
       end
     end
   end
@@ -3467,6 +3574,8 @@ return {
   format_expandability_reason = format_expandability_reason,
   get_function_calls = get_function_calls,
   get_function_definitions = get_function_definitions,
+  get_all_tf_branches = get_all_tf_branches,
+  get_all_tf_branches_for = get_all_tf_branches_for,
   is_confused = is_confused,
   name = "semantic analysis",
   name_types = name_types,
@@ -3481,6 +3590,7 @@ return {
       "function_calls",
     },
   },
+  segment_types = new_segment_types,
   statement_types = statement_types,
   statement_confidences = statement_confidences,
   statement_subtypes = statement_subtypes,
