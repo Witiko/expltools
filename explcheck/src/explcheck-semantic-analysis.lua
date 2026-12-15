@@ -1030,15 +1030,6 @@ local function collect_statements(states, file_number, options)
                 }
                 expandability:weaken_all(false, false, expandability_reason)
               end
-              -- estimate whether the function might return a value
-              local maybe_returns_true, maybe_returns_false
-              if nested_segment == nil then
-                maybe_returns_true, maybe_returns_false = true, true
-              else
-                maybe_returns_true = nested_segment.maybe_returns_true
-                maybe_returns_false = nested_segment.maybe_returns_false
-              end
-              assert(maybe_returns_true ~= nil and maybe_returns_false ~= nil)
               local statement = {
                 type = FUNCTION_DEFINITION,
                 call_range = call_range,
@@ -1056,8 +1047,8 @@ local function collect_statements(states, file_number, options)
                 maybe_multiply_defined = false,  -- later filled in by `determine_maybe_multiply_defined_functions()`
                 expandability = expandability,  -- later weakened by `determine_expandability()`
                 call_segments = nil,  -- later filled in by `determine_function_calls_for_definitions()`
-                maybe_returns_true = maybe_returns_true,  -- later strengthened by `strengthen_maybe_return_estimates()`
-                maybe_returns_false = maybe_returns_false,  -- and the flow analysis
+                maybe_returns_true = false,  -- later strengthened by `strengthen_maybe_return_estimates()`
+                maybe_returns_false = false,  -- and the flow analysis
                 -- The following attributes are specific to the subtype.
                 is_conditional = is_conditional,
                 is_protected = is_protected,
@@ -1626,6 +1617,14 @@ local function analyze_group_wide_statements(states, _, options)
       end,
       has_statement_list = true,
       has_index = true,
+    },
+    DIRECT_FUNCTION_DEFINITION_WITH_REPLACEMENT_TEXT = {
+      match = function(statement)
+        return statement.type == FUNCTION_DEFINITION
+          and statement.subtype == FUNCTION_DEFINITION_DIRECT
+          and statement.replacement_text_argument.segment_number ~= nil
+      end,
+      has_statement_list = true,
     },
     DIRECT_CONDITIONAL_FUNCTION_DEFINITION = {
       match = function(statement)
@@ -3402,8 +3401,8 @@ local function determine_maybe_multiply_defined_functions(states, file_number, _
   end
 end
 
--- Strengthen the return-value estimates for all segments that contain unrecognized statements.
-local function determine_return_values(states, file_number, _)
+-- Strengthen the return-value estimates for segments and statements.
+local function strengthen_return_value_estimates(states, file_number, _)
   assert(states.results.statement_analysis ~= nil)
 
   local state = states[file_number]
@@ -3411,6 +3410,16 @@ local function determine_return_values(states, file_number, _)
   local results = state.results
   assert(results.statement_analysis ~= nil)
 
+  -- Strengthen the estimates for all direct function definition statements based on their replacement text segments.
+  -- We can't do this when we create the statements, because the replacement texts haven't had their statements
+  -- recognized at that point.
+  for _, statement in ipairs(results.statement_analysis.statement_lists.DIRECT_FUNCTION_DEFINITION_WITH_REPLACEMENT_TEXT) do
+    local nested_segment = results.segments[statement.replacement_text_argument.segment_number]
+    statement.maybe_returns_true = statement.maybe_returns_true or nested_segment.maybe_returns_true
+    statement.maybe_returns_false = statement.maybe_returns_false or nested_segment.maybe_returns_false
+  end
+
+  -- Strengthen the estimates for all segments that contain unrecognized statements.
   for statement_number, statement in ipairs(results.statement_analysis.statement_lists.OTHER_STATEMENT) do
     if statement.type ~= FUNCTION_CALL then
       assert(statement.type == OTHER_STATEMENT)
@@ -3459,6 +3468,6 @@ return {
     determine_maybe_multiply_declared_variables,
     determine_maybe_multiply_defined_functions,
     determine_maybe_used_functions_and_variables,
-    determine_return_values,
+    strengthen_return_value_estimates,
   },
 }
