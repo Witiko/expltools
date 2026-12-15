@@ -568,6 +568,8 @@ local function get_calls(states, file_number, options, part_number, segment)
                 map_back = map_back,
                 map_forward = map_forward,
               },
+              -- The following attributes are specific to the type.
+              parent_segment = segment,
             }
             argument.segment_number = add_segment(states, file_number, options, part_number, nested_segment)
           elseif argument.specifier == "V" then

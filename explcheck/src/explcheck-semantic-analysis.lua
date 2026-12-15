@@ -1584,6 +1584,11 @@ local function collect_statements(states, file_number, options)
             if argument.segment_number ~= nil then
               local nested_segment = results.segments[argument.segment_number]
               if nested_segment.type == TF_TYPE_ARGUMENTS then
+                assert(nested_segment.parent_segment == segment)
+                if nested_segment.parent_statements == nil then
+                  nested_segment.parent_statements = {}
+                end
+                table.insert(nested_segment.parent_statements, statement)
                 if statement.tf_branch_segments == nil then
                   statement.tf_branch_segments = {}
                 end
