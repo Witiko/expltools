@@ -4,6 +4,38 @@
 
 ### explcheck v0.26.0
 
+#### New features
+
+This version of explcheck has implemented the following new features:
+
+- Perform return-value analysis for conditional functions (`\prg_return_true:`
+  and `\prg_return_false:`) and sorting comparison code
+  (`\sort_return_swapped:` and `\sort_return_same:`). (#240)
+
+  This adds support for the following issues from the document titled
+  [_Warnings and errors for the expl3 analysis tool_][warnings-and-errors]:
+
+  1. E513 (Conditional function with no return value)
+  2. E514 (Comparison code with no return value)
+
+- In the reaching definitions part of the flow analysis, draw `TF_BRANCH`
+  edges from the ends of the replacement texts of user-defined conditional
+  functions to the corresponding `T`- and `F`-branches, pruning edges to
+  branches deemed unreachable by the return-value analysis. (#190, #240)
+
+  The fixed-point algorithm alternates between reaching definitions and
+  return-value analysis until convergence. Changes to the `TF_BRANCH` edges
+  affect which definitions reach individual function calls and, consequently,
+  the estimated return values, which in turn determine the `TF_BRANCH` edges.
+
+- Consider `T`- and `F`-branches of conditional function calls in the
+  expandability analysis. (#240)
+
+  In the semantic analysis, the branches of each conditional function call
+  provide alternative sources of expandability support for the enclosing
+  segment. In the flow analysis, these estimates may be further weakened
+  as unreachable branches are pruned, as described above.
+
 #### Fixes
 
 This version of explcheck has fixed the following problems:
