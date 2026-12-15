@@ -1618,11 +1618,10 @@ local function analyze_group_wide_statements(states, _, options)
       has_statement_list = true,
       has_index = true,
     },
-    DIRECT_FUNCTION_DEFINITION_WITH_REPLACEMENT_TEXT = {
+    DIRECT_FUNCTION_DEFINITION = {
       match = function(statement)
         return statement.type == FUNCTION_DEFINITION
           and statement.subtype == FUNCTION_DEFINITION_DIRECT
-          and statement.replacement_text_argument.segment_number ~= nil
       end,
       has_statement_list = true,
     },
@@ -3413,10 +3412,14 @@ local function strengthen_return_value_estimates(states, file_number, _)
   -- Strengthen the estimates for all direct function definition statements based on their replacement text segments.
   -- We can't do this when we create the statements, because the replacement texts haven't had their statements
   -- recognized at that point.
-  for _, statement in ipairs(results.statement_analysis.statement_lists.DIRECT_FUNCTION_DEFINITION_WITH_REPLACEMENT_TEXT) do
-    local nested_segment = results.segments[statement.replacement_text_argument.segment_number]
-    statement.maybe_returns_true = statement.maybe_returns_true or nested_segment.maybe_returns_true
-    statement.maybe_returns_false = statement.maybe_returns_false or nested_segment.maybe_returns_false
+  for _, statement in ipairs(results.statement_analysis.statement_lists.DIRECT_FUNCTION_DEFINITION) do
+    if statement.replacement_text_argument.segment_number == nil then
+      statement.maybe_returns_true, statement.maybe_returns_false = true, true
+    else
+      local nested_segment = results.segments[statement.replacement_text_argument.segment_number]
+      statement.maybe_returns_true = statement.maybe_returns_true or nested_segment.maybe_returns_true
+      statement.maybe_returns_false = statement.maybe_returns_false or nested_segment.maybe_returns_false
+    end
   end
 
   -- Strengthen the estimates for all segments that contain unrecognized statements.
@@ -3427,8 +3430,7 @@ local function strengthen_return_value_estimates(states, file_number, _)
       segment.maybe_returns_true, segment.maybe_returns_false = true, true
       -- For replacement text segments, also update the estimate for the parent function definition statement(s).
       for _, parent_statement in ipairs(segment.parent_statements or {}) do
-        parent_statement.maybe_returns_true = true
-        parent_statement.maybe_returns_false = true
+        parent_statement.maybe_returns_true, parent_statement.maybe_returns_false = true, true
       end
     end
   end
