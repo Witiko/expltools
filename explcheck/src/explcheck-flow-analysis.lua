@@ -1919,22 +1919,22 @@ local function determine_return_values_for_type(states, return_value_type)
     end
   end
 
-  local worklist = {}
+  local changed_object_list = {}
 
-  -- Seed the worklist with positive estimates.
+  -- Enqueue the positive estimates.
   for object in pairs(objects) do
     if object[return_value_type] then
-      table.insert(worklist, object)
+      table.insert(changed_object_list, object)
     end
   end
 
   -- Propagate positive estimates to dependent objects.
-  while #worklist > 0 do
-    local object = table.remove(worklist)
+  while #changed_object_list > 0 do
+    local object = table.remove(changed_object_list)
     for dependent in pairs(dependents[object] or {}) do
       if not dependent[return_value_type] then
         dependent[return_value_type] = true
-        table.insert(worklist, dependent)
+        table.insert(changed_object_list, dependent)
       end
     end
   end
