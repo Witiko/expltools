@@ -2937,8 +2937,8 @@ local function get_all_tf_branches(states)
   return function()
     while file_number <= #states do
       local results = states[file_number].results
-      assert(results.segment_type_index ~= nil)
-      local segments = results.segment_type_index[TF_TYPE_ARGUMENTS] or {}
+      local segment_type_index = results.segment_type_index or {}
+      local segments = segment_type_index[TF_TYPE_ARGUMENTS] or {}
       segment_number = segment_number + 1
       if segment_number > #segments then
         file_number, segment_number = file_number + 1, 0
