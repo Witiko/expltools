@@ -2800,7 +2800,7 @@ local function get_name_based_function_definitions_for(states, statement)
 end
 
 -- Produce all (definite) function calls.
-local function get_function_calls(states, only_definite)
+local function get_function_calls(only_definite, states)
   local segments_and_statements = states.results[only_definite and "definite_function_calls" or "function_calls"]
   assert(segments_and_statements ~= nil)
   if #segments_and_statements == 0 then
@@ -2869,8 +2869,8 @@ local function determine_expandability(states, _, _)
     results.function_and_variant_definitions = results.statement_analysis.statement_lists.FUNCTION_AND_VARIANT_DEFINITION
   end
 
-  local function _get_function_calls(states)
-    return get_function_calls(states, true)
+  local function _get_function_calls(...)
+    return get_function_calls(true, ...)
   end
 
   return _determine_expandability(
