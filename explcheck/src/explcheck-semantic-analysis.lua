@@ -971,8 +971,6 @@ local function collect_statements(states, file_number, options)
                   map_forward = map_forward,
                 },
               }
-              replacement_text_argument.segment_number = add_segment(states, file_number, options, part_number, nested_segment)
-              assert(results.segments[replacement_text_argument.segment_number].type == REPLACEMENT_TEXT)
             end
             ::skip_replacement_text::
             -- determine the token range of the definition excluding the replacement text
@@ -1005,6 +1003,11 @@ local function collect_statements(states, file_number, options)
               end
             else  -- non-conditional function
               effectively_defined_csnames = {{defined_csname, DEFINITELY}}
+            end
+            -- record the replacement text segment only if there's no chance of giving up
+            if nested_segment ~= nil then
+              replacement_text_argument.segment_number = add_segment(states, file_number, options, part_number, nested_segment)
+              assert(results.segments[replacement_text_argument.segment_number].type == REPLACEMENT_TEXT)
             end
             -- record function definition statements for all effectively defined csnames
             for _, effectively_defined_csname_table in ipairs(effectively_defined_csnames) do  -- lua
