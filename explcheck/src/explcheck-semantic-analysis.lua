@@ -32,6 +32,8 @@ local expansion_context_types = syntactic_analysis.expansion_context_types
 local call_types = syntactic_analysis.call_types
 local csname_origins = syntactic_analysis.csname_origins
 local segment_types = syntactic_analysis.segment_types
+local segment_subtypes = syntactic_analysis.segment_subtypes
+
 local add_segment = syntactic_analysis.add_segment
 local get_call_range_to_token_range = syntactic_analysis.get_call_range_to_token_range
 local transform_replacement_text_tokens = syntactic_analysis.transform_replacement_text_tokens
@@ -44,6 +46,10 @@ local OTHER_TOKENS = call_types.OTHER_TOKENS
 local STANDALONE_VARIABLE = call_types.STANDALONE_VARIABLE
 
 local BOOLEAN_EXPRESSION = segment_types.BOOLEAN_EXPRESSION
+local TF_TYPE_ARGUMENTS = segment_types.TF_TYPE_ARGUMENTS
+
+local T_TYPE_ARGUMENTS = segment_subtypes.TF_TYPE_ARGUMENTS.T_TYPE_ARGUMENTS
+local F_TYPE_ARGUMENTS = segment_subtypes.TF_TYPE_ARGUMENTS.F_TYPE_ARGUMENTS
 
 local new_segment_types = {
   REPLACEMENT_TEXT = "function definition replacement text",
@@ -76,6 +82,7 @@ local statement_types = {
   VARIABLE_USE = "variable or constant use",
   MESSAGE_DEFINITION = "message definition",
   MESSAGE_USE = "message use",
+  CONDITIONAL_FUNCTION_RETURN = "conditional function return",
   OTHER_STATEMENT = "other statement",
   OTHER_TOKENS = OTHER_TOKENS,
 }
@@ -92,6 +99,8 @@ local VARIABLE_USE = statement_types.VARIABLE_USE
 local MESSAGE_DEFINITION = statement_types.MESSAGE_DEFINITION
 local MESSAGE_USE = statement_types.MESSAGE_USE
 
+local CONDITIONAL_FUNCTION_RETURN = statement_types.CONDITIONAL_FUNCTION_RETURN
+
 local OTHER_STATEMENT = statement_types.OTHER_STATEMENT
 assert(OTHER_TOKENS == statement_types.OTHER_TOKENS)
 
@@ -104,10 +113,14 @@ local statement_subtypes = {
     DIRECT = "direct " .. VARIABLE_DEFINITION,
     INDIRECT = "indirect " .. VARIABLE_DEFINITION,
   },
+  CONDITIONAL_FUNCTION_RETURN = {
+    TRUE = "true " .. CONDITIONAL_FUNCTION_RETURN,
+    FALSE = "false " .. CONDITIONAL_FUNCTION_RETURN,
+  },
   OTHER_TOKENS = {
     SIMPLE = "block of other simple tokens",
     COMPLEX = "block of other complex tokens",
-  }
+  },
 }
 
 local FUNCTION_DEFINITION_DIRECT = statement_subtypes.FUNCTION_DEFINITION.DIRECT
@@ -115,6 +128,9 @@ local FUNCTION_DEFINITION_INDIRECT = statement_subtypes.FUNCTION_DEFINITION.INDI
 
 local VARIABLE_DEFINITION_DIRECT = statement_subtypes.VARIABLE_DEFINITION.DIRECT
 local VARIABLE_DEFINITION_INDIRECT = statement_subtypes.VARIABLE_DEFINITION.INDIRECT
+
+local CONDITIONAL_FUNCTION_RETURN_TRUE = statement_subtypes.CONDITIONAL_FUNCTION_RETURN.TRUE
+local CONDITIONAL_FUNCTION_RETURN_FALSE = statement_subtypes.CONDITIONAL_FUNCTION_RETURN.FALSE
 
 local OTHER_TOKENS_SIMPLE = statement_subtypes.OTHER_TOKENS.SIMPLE
 local OTHER_TOKENS_COMPLEX = statement_subtypes.OTHER_TOKENS.COMPLEX
@@ -748,6 +764,8 @@ local function collect_statements(states, file_number, options)
         local message_definition
         local message_use
 
+        local conditional_function_return
+
         -- Process a function variant definition.
         function_variant_definition = lpeg.match(parsers.expl3_function_variant_definition_csname, call.csname)
         if function_variant_definition ~= nil then
@@ -831,6 +849,8 @@ local function collect_statements(states, file_number, options)
               maybe_multiply_defined = false,  -- later filled in by `determine_maybe_multiply_defined_functions()`
               expandability = expandability,  -- later weakened by `determine_expandability()`
               call_file_numbers = nil,  -- later filled in by `determine_function_calls_for_definitions()`
+              maybe_returns_true = false,  -- later strengthened by `strengthen_maybe_return_estimates()`
+              maybe_returns_false = false,  -- and the flow analysis
             }
             table.insert(statements, statement)
           end
@@ -951,8 +971,6 @@ local function collect_statements(states, file_number, options)
                   map_forward = map_forward,
                 },
               }
-              replacement_text_argument.segment_number = add_segment(states, file_number, options, part_number, nested_segment)
-              assert(results.segments[replacement_text_argument.segment_number].type == REPLACEMENT_TEXT)
             end
             ::skip_replacement_text::
             -- determine the token range of the definition excluding the replacement text
@@ -985,6 +1003,11 @@ local function collect_statements(states, file_number, options)
               end
             else  -- non-conditional function
               effectively_defined_csnames = {{defined_csname, DEFINITELY}}
+            end
+            -- record the replacement text segment only if there's no chance of giving up
+            if nested_segment ~= nil then
+              replacement_text_argument.segment_number = add_segment(states, file_number, options, part_number, nested_segment)
+              assert(results.segments[replacement_text_argument.segment_number].type == REPLACEMENT_TEXT)
             end
             -- record function definition statements for all effectively defined csnames
             for _, effectively_defined_csname_table in ipairs(effectively_defined_csnames) do  -- lua
@@ -1033,6 +1056,8 @@ local function collect_statements(states, file_number, options)
                 maybe_multiply_defined = false,  -- later filled in by `determine_maybe_multiply_defined_functions()`
                 expandability = expandability,  -- later weakened by `determine_expandability()`
                 call_segments = nil,  -- later filled in by `determine_function_calls_for_definitions()`
+                maybe_returns_true = false,  -- later strengthened by `strengthen_maybe_return_estimates()`
+                maybe_returns_false = false,  -- and the flow analysis
                 -- The following attributes are specific to the subtype.
                 is_conditional = is_conditional,
                 is_protected = is_protected,
@@ -1040,7 +1065,10 @@ local function collect_statements(states, file_number, options)
                 replacement_text_argument = replacement_text_argument,
               }
               if nested_segment ~= nil then
-                nested_segment.parent_statement = statement
+                if nested_segment.parent_statements == nil then
+                  nested_segment.parent_statements = {}
+                end
+                table.insert(nested_segment.parent_statements, statement)
               end
               table.insert(statements, statement)
             end
@@ -1137,6 +1165,8 @@ local function collect_statements(states, file_number, options)
                 maybe_multiply_defined = false,  -- later filled in by `determine_maybe_multiply_defined_functions()`
                 expandability = expandability,  -- later weakened by `determine_expandability()`
                 call_segments = nil,  -- later filled in by `determine_function_calls_for_definitions()`
+                maybe_returns_true = false,  -- later strengthened by `strengthen_maybe_return_estimates()`
+                maybe_returns_false = false,  -- and the flow analysis
                 -- The following attributes are specific to the subtype.
                 base_csname = effective_base_csname,
                 is_conditional = is_conditional,
@@ -1494,6 +1524,33 @@ local function collect_statements(states, file_number, options)
           goto continue
         end
 
+        -- Process a conditional function return.
+        conditional_function_return = lpeg.match(parsers.expl3_conditional_function_return_csname, call.csname)
+        if conditional_function_return ~= nil then
+          -- determine the subtype
+          local subtype
+          if conditional_function_return == true then
+            subtype = CONDITIONAL_FUNCTION_RETURN_TRUE
+            segment.maybe_returns_true = true
+          elseif conditional_function_return == false then
+            subtype = CONDITIONAL_FUNCTION_RETURN_FALSE
+            segment.maybe_returns_false = true
+          else
+            error(string.format('Unexpected conditional function return subtype "%s"', conditional_function_return))
+          end
+          assert(subtype ~= nil)
+
+          local statement = {
+            type = CONDITIONAL_FUNCTION_RETURN,
+            call_range = call_range,
+            confidence = DEFINITELY,
+            -- The following attributes are specific to the type.
+            subtype = subtype,
+          }
+          table.insert(statements, statement)
+          goto continue
+        end
+
         ::other_statement::
         local statement = {
           type = OTHER_STATEMENT,
@@ -1503,6 +1560,9 @@ local function collect_statements(states, file_number, options)
         table.insert(statements, statement)
       elseif call.type == OTHER_TOKENS then  -- other tokens
         local statement_subtype, confidence = classify_tokens(tokens, call.token_range)
+        if statement_subtype == OTHER_TOKENS_COMPLEX then
+          segment.maybe_returns_true, segment.maybe_returns_false = true, true
+        end
         local statement = {
           type = OTHER_TOKENS,
           subtype = statement_subtype,
@@ -1523,6 +1583,31 @@ local function collect_statements(states, file_number, options)
   while segment_number <= #results.segments do
     local segment = results.segments[segment_number]
     segment.statements = get_statements(segment)  -- may produce new segments in `results.segments`
+
+    -- In segments that contain T- or F-type branches, associate the statements with these branches.
+    if segment.has_nested_tf_branch_segments then
+      for _, statement in ipairs(segment.statements) do
+        for _, call in statement.call_range:enumerate(segment.calls) do
+          for _, argument in ipairs(call.arguments or {}) do
+            if argument.segment_number ~= nil then
+              local nested_segment = results.segments[argument.segment_number]
+              if nested_segment.type == TF_TYPE_ARGUMENTS then
+                assert(nested_segment.parent_segment == segment)
+                if nested_segment.parent_statements == nil then
+                  nested_segment.parent_statements = {}
+                end
+                table.insert(nested_segment.parent_statements, statement)
+                if statement.tf_branch_segments == nil then
+                  statement.tf_branch_segments = {}
+                end
+                table.insert(statement.tf_branch_segments, nested_segment)
+              end
+            end
+          end
+        end
+      end
+    end
+
     segment_number = segment_number + 1
   end
 end
@@ -1546,7 +1631,7 @@ local function analyze_group_wide_statements(states, _, options)
       get_name = function(statement)
         return statement.defined_csname
       end,
-      has_list = true,
+      has_statement_list = true,
       has_index = true,
     },
     NON_REDEFINING_DEFINITION_OR_UNDEFINITION = {
@@ -1564,7 +1649,7 @@ local function analyze_group_wide_statements(states, _, options)
           return statement.defined_csname
         end
       end,
-      has_list = true,
+      has_statement_list = true,
       has_index = true,
     },
     DIRECT_FUNCTION_DEFINITION = {
@@ -1572,7 +1657,16 @@ local function analyze_group_wide_statements(states, _, options)
         return statement.type == FUNCTION_DEFINITION
           and statement.subtype == FUNCTION_DEFINITION_DIRECT
       end,
-      has_list = true,
+      has_statement_list = true,
+    },
+    DIRECT_CONDITIONAL_FUNCTION_DEFINITION = {
+      match = function(statement)
+        return statement.type == FUNCTION_DEFINITION
+          and statement.subtype == FUNCTION_DEFINITION_DIRECT
+          and statement.is_conditional
+      end,
+      has_segment_list = true,
+      has_statement_list = true,
     },
     UNPROTECTED_DIRECT_FUNCTION_DEFINITION = {
       match = function(statement)
@@ -1580,14 +1674,14 @@ local function analyze_group_wide_statements(states, _, options)
           and statement.subtype == FUNCTION_DEFINITION_DIRECT
           and not statement.is_protected
       end,
-      has_list = true,
+      has_statement_list = true,
     },
     FUNCTION_VARIANT_OR_INDIRECT_DEFINITION = {
       match = function(statement)
         return statement.type == FUNCTION_VARIANT_DEFINITION
           or statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
       end,
-      has_list = true,
+      has_statement_list = true,
     },
     CALL_OR_INDIRECT_DEFINITION_OR_VARIABLE_USE = {
       match = function(statement)
@@ -1596,7 +1690,7 @@ local function analyze_group_wide_statements(states, _, options)
           or statement.type == VARIABLE_USE
           or statement.type == VARIABLE_DEFINITION and statement.subtype == VARIABLE_DEFINITION_INDIRECT
       end,
-      has_list = true,
+      has_statement_list = true,
     },
     VARIABLE_DECLARATION = {
       match = function(statement)
@@ -1605,7 +1699,7 @@ local function analyze_group_wide_statements(states, _, options)
       get_name = function(statement)
         return statement.declared_csname
       end,
-      has_list = true,
+      has_statement_list = true,
       has_index = true,
     },
     DECLARATION_DEFINITION_AND_UNDEFINITION = {
@@ -1627,13 +1721,31 @@ local function analyze_group_wide_statements(states, _, options)
       end,
       has_index = true,
     },
+    OTHER_STATEMENT = {
+      match = function(statement)
+        return statement.type == OTHER_STATEMENT
+      end,
+      has_segment_list = true,
+      has_statement_list = true,
+    },
   }
+
+  -- Initialize empty segment lists for each statement category that maintains a list.
+  local function new_statement_category_segment_lists()
+    local segment_lists = {}
+    for category, specification in pairs(statement_category_specifications) do
+      if specification.has_segment_list then
+        segment_lists[category] = {}
+      end
+    end
+    return segment_lists
+  end
 
   -- Initialize empty statement lists for each statement category that maintains a list.
   local function new_statement_category_statement_lists()
     local statement_lists = {}
     for category, specification in pairs(statement_category_specifications) do
-      if specification.has_list then
+      if specification.has_statement_list then
         statement_lists[category] = {}
       end
     end
@@ -1653,11 +1765,17 @@ local function analyze_group_wide_statements(states, _, options)
 
   -- For each category that matches the statement, append it to the per-file list (if the category has one) and
   -- to the group-wide name-keyed index (if the category has one).
-  local function record_statement(statement_lists, text_name_indexes, statement)
+  local function record_statement(statement_lists, segment_lists, text_name_indexes, segment, statement)
     for category, specification in pairs(statement_category_specifications) do
       if specification.match(statement) then
-        if specification.has_list then
+        if specification.has_segment_list then
+          table.insert(segment_lists[category], segment)
+        end
+        if specification.has_statement_list then
           table.insert(statement_lists[category], statement)
+        end
+        if specification.has_statement_list and specification.has_segment_list then
+          assert(#segment_lists[category] == #statement_lists[category])
         end
         if specification.has_index then
           local index = text_name_indexes[category]
@@ -1742,6 +1860,7 @@ local function analyze_group_wide_statements(states, _, options)
     results.statement_analysis = {
       -- Per-category per-file lists.
       statement_lists = new_statement_category_statement_lists(),
+      segment_lists = new_statement_category_segment_lists(),
 
       -- Auxiliary statement-keyed side-index for unprotected direct function definitions.
       unprotected_direct_function_definition_byte_range_index = {},
@@ -2183,6 +2302,8 @@ local function analyze_group_wide_statements(states, _, options)
               process_argument_tokens(argument)
             end
           end
+        -- Process a conditional function return.
+        elseif statement.type == CONDITIONAL_FUNCTION_RETURN then
         -- Process a block of unrecognized tokens.
         elseif statement.type == OTHER_TOKENS then
           -- Record control sequence name usage by scanning all control sequence tokens.
@@ -2195,7 +2316,13 @@ local function analyze_group_wide_statements(states, _, options)
           error('Unexpected statement type "' .. statement.type .. '"')
         end
         -- Record the statement into all matching group-wide categories.
-        record_statement(results.statement_analysis.statement_lists, states.results.statement_analysis.text_name_indexes, statement)
+        record_statement(
+          results.statement_analysis.statement_lists,
+          results.statement_analysis.segment_lists,
+          states.results.statement_analysis.text_name_indexes,
+          segment,
+          statement
+        )
         -- Record control sequence name usage and definitions in unanalyzed arguments.
         for _, call in statement.call_range:enumerate(segment.calls) do
           for _, argument in ipairs(call.arguments or {}) do
@@ -2206,6 +2333,11 @@ local function analyze_group_wide_statements(states, _, options)
         end
       end
     end
+    -- Persistently store the analysis results required by the following analyses.
+    results.direct_conditional_function_definitions = {
+      segments = results.statement_analysis.segment_lists.DIRECT_CONDITIONAL_FUNCTION_DEFINITION,
+      statements = results.statement_analysis.statement_lists.DIRECT_CONDITIONAL_FUNCTION_DEFINITION,
+    }
   end
 end
 
@@ -2222,8 +2354,11 @@ local function detect_user_defined_function_calls(states, file_number, _)
   if states.results.statement_analysis.statement_lists == nil then
     states.results.statement_analysis.statement_lists = {}
   end
-  if states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALLS == nil then
-    states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALLS = {}
+  if states.results.statement_analysis.statement_lists.FUNCTION_CALL == nil then
+    states.results.statement_analysis.statement_lists.FUNCTION_CALL = {}
+  end
+  if states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALL == nil then
+    states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALL = {}
   end
   if states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL == nil then
     states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL = {}
@@ -2242,9 +2377,10 @@ local function detect_user_defined_function_calls(states, file_number, _)
       }
       statement.expandability = new_expandability()  -- later weakened by `determine_expandability()`
       -- If there are any definite function definitions, index the function call and its segment.
+      local segment_and_statement = {segment, statement}
+      table.insert(states.results.statement_analysis.statement_lists.FUNCTION_CALL, segment_and_statement)
       if states.results.statement_analysis.defined_csname_texts[csname] then
-        local segment_and_statement = {segment, statement}
-        table.insert(states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALLS, segment_and_statement)
+        table.insert(states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALL, segment_and_statement)
         if states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname] == nil then
           states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname] = {}
         end
@@ -2321,9 +2457,46 @@ local function weaken_orphaned_latex3_function_definition_expandability(states, 
 end
 
 -- Determine the expandability of function definitions and segments for a specific expansion context type.
-local function _determine_expandability_for_type(get_function_definitions, get_function_calls, states, expansion_context_type)
+local function _determine_expandability_for_type(
+  expansion_context_type,
+  -- luacheck: push ignore 214
+  _get_function_definitions,
+  _get_function_definitions_for,
+  _get_function_calls,
+  _get_function_calls_for,
+  _get_tf_branches,
+  _get_tf_branches_for,
+  -- luacheck: pop
+  states
+)
+  local function get_function_definitions()
+    return _get_function_definitions(states)
+  end
+
+  local function get_function_definitions_for(statement)
+    return _get_function_definitions_for(states, statement)
+  end
+
+  local function get_function_calls()
+    return _get_function_calls(states)
+  end
+
+  local function get_function_calls_for(statement)
+    return _get_function_calls_for(states, statement)
+  end
+
+  local function get_tf_branches()
+    return _get_tf_branches(states)
+  end
+
+  local function get_tf_branches_for(statement)
+    return _get_tf_branches_for(states, statement)
+  end
+
   local changed_statement_list, changed_statement_index = {}, {}
-  local aggregate_expandabilities, supports, parent_definitions = {}, {}, {}
+  local aggregate_expandabilities, parent_definitions = {}, {}
+  local changed_tf_branch_support_list, changed_tf_branch_support_index = {}, {}
+  local function_definition_supports, tf_branch_supports = {}, {}
 
   -- Enqueue a function (variant) definition only once until it has been processed.
   local function enqueue_function_definition(statement)
@@ -2343,6 +2516,14 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
     end
   end
 
+  -- Enqueue a branch-support group only once until it has been processed.
+  local function enqueue_tf_branches(support)
+    if not changed_tf_branch_support_index[support] then
+      changed_tf_branch_support_index[support] = true
+      table.insert(changed_tf_branch_support_list, support)
+    end
+  end
+
   -- Record a function (variant) definition with its optimistic expandability estimate.
   local function record_function_definition(statement)
     assert(statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION)
@@ -2357,11 +2538,11 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
   end
 
   -- Record function (variant) definitions from all files in the group.
-  for statement in get_function_definitions(states) do
+  for statement in get_function_definitions() do
     record_function_definition(statement)
   end
   -- Furthermore, also initialize their support counts.
-  for statement in get_function_definitions(states) do
+  for statement in get_function_definitions() do
     if statement.type == FUNCTION_VARIANT_DEFINITION
         or statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
     then
@@ -2370,7 +2551,7 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
         maybe_restricted_expandable = 0
       }
       local has_base_function_definitions = false
-      for other_statement in get_function_definitions(states, statement) do
+      for other_statement in get_function_definitions_for(statement) do
         has_base_function_definitions = true
 
         local aggregate_expandability = aggregate_expandabilities[other_statement]
@@ -2389,13 +2570,13 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
         table.insert(parent_definitions[other_statement], statement)
       end
       if has_base_function_definitions then
-        supports[statement] = support
+        function_definition_supports[statement] = support
       end
     end
   end
 
   -- Enqueue all function calls from all files in the group.
-  for segment, statement in get_function_calls(states) do
+  for segment, statement in get_function_calls() do
     enqueue_function_call(segment, statement)
     -- Furthermore, also initialize their support counts.
     local support = {
@@ -2403,7 +2584,7 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
       maybe_restricted_expandable = 0
     }
     local has_function_definitions = false
-    for other_statement in get_function_definitions(states, statement) do
+    for other_statement in get_function_definitions_for(statement) do
       has_function_definitions = true
 
       local aggregate_expandability = aggregate_expandabilities[other_statement]
@@ -2416,17 +2597,52 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
       end
     end
     assert(has_function_definitions)
-    supports[statement] = support
+    function_definition_supports[statement] = support
+  end
+
+  -- Initialize the support counts for each statement's alternative branches.
+  for segment in get_tf_branches() do
+    assert(segment.parent_segment ~= nil)
+    assert(segment.parent_statements ~= nil)
+    for _, statement in ipairs(segment.parent_statements) do
+      if tf_branch_supports[statement] == nil then
+        local other_segments, has_implicit_branch = get_tf_branches_for(statement)
+        local support = {
+          statement = statement,
+          parent_segment = segment.parent_segment,
+          representative = segment,
+          branches = {},
+          maybe_fully_expandable = has_implicit_branch and 1 or 0,
+          maybe_restricted_expandable = has_implicit_branch and 1 or 0,
+        }
+        tf_branch_supports[statement] = support
+        for other_segment in other_segments do
+          assert(other_segment.parent_segment == segment.parent_segment)
+          assert(support.branches[other_segment] == nil)
+          support.branches[other_segment] = true
+          local estimate = other_segment.expandability:get_estimate(expansion_context_type)
+          if estimate.maybe_fully_expandable then
+            support.maybe_fully_expandable = support.maybe_fully_expandable + 1
+          end
+          if estimate.maybe_restricted_expandable then
+            support.maybe_restricted_expandable = support.maybe_restricted_expandable + 1
+          end
+        end
+        enqueue_tf_branches(support)
+      end
+      assert(tf_branch_supports[statement] ~= nil)
+      assert(tf_branch_supports[statement].branches[segment] ~= nil)
+    end
   end
 
   -- Initially prioritize function (variant) definitions over calls.
-  for statement in get_function_definitions(states) do
+  for statement in get_function_definitions() do
     enqueue_function_definition(statement)
   end
 
   -- Find a potential definition witnessing lost expandability.
   local function get_expandability_reason(statement, expandability_field)
-    for other_statement in get_function_definitions(states, statement) do
+    for other_statement in get_function_definitions_for(statement) do
       if not aggregate_expandabilities[other_statement][expandability_field] then
         return {
           type = STATEMENT,
@@ -2439,7 +2655,7 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
 
   -- Weaken a function (variant) definition's aggregate estimate when no expandable base definition remains.
   local function update_function_definition(statement)
-    local support = supports[statement]
+    local support = function_definition_supports[statement]
     local statement_estimate = statement.expandability:get_estimate(expansion_context_type)
     local maybe_fully_expandable = statement_estimate.maybe_fully_expandable
     local maybe_restricted_expandable = statement_estimate.maybe_restricted_expandable
@@ -2474,7 +2690,7 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
 
     -- Reduce the support counts for dependent statements.
     local function reduce_support(other_statement)
-      local other_support = supports[other_statement]
+      local other_support = function_definition_supports[other_statement]
       assert(other_support ~= nil)
       if lost_full_expandability then
         other_support.maybe_fully_expandable = other_support.maybe_fully_expandable - 1
@@ -2492,19 +2708,64 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
     end
 
     -- Notify calls potentially using this definition.
-    for segment, other_statement in get_function_calls(states, statement) do
+    for segment, other_statement in get_function_calls_for(statement) do
       reduce_support(other_statement)
       enqueue_function_call(segment, other_statement)
     end
   end
 
-  -- Weaken a function call, its enclosing segment, and possibly the segment's parent definition.
-  local function update_function_call(segment, statement)
+  -- Weaken a segment and notify its parent definitions or branch group.
+  local function weaken_segment(segment, maybe_fully_expandable, maybe_restricted_expandable, reason)
     local segment_estimate = segment.expandability:get_estimate(expansion_context_type)
-    local statement_estimate = statement.expandability:get_estimate(expansion_context_type)
     assert(segment_estimate.maybe_fully_expandable ~= nil and segment_estimate.maybe_restricted_expandable ~= nil)
+    local lost_full_expandability = segment_estimate.maybe_fully_expandable and not maybe_fully_expandable
+    local lost_restricted_expandability = segment_estimate.maybe_restricted_expandable and not maybe_restricted_expandable
+    if not lost_full_expandability and not lost_restricted_expandability then
+      return
+    end
+    segment_estimate:weaken(maybe_fully_expandable, maybe_restricted_expandable, reason)
 
-    local support = supports[statement]
+    if segment.type == REPLACEMENT_TEXT then
+      assert(segment.parent_statements ~= nil)
+      for _, other_statement in ipairs(segment.parent_statements) do
+        assert(other_statement.type == FUNCTION_DEFINITION and other_statement.subtype == FUNCTION_DEFINITION_DIRECT)
+        local parent_estimate = other_statement.expandability:get_estimate(expansion_context_type)
+        local parent_definition_changed = (
+          parent_estimate.maybe_fully_expandable and not segment_estimate.maybe_fully_expandable or
+          parent_estimate.maybe_restricted_expandable and not segment_estimate.maybe_restricted_expandable
+        )
+        if parent_definition_changed then
+          parent_estimate:weaken_by(segment_estimate, {type = SEGMENT, payload = segment})
+          if aggregate_expandabilities[other_statement] ~= nil then
+            enqueue_function_definition(other_statement)
+          end
+        end
+      end
+    elseif segment.type == TF_TYPE_ARGUMENTS then
+      for _, statement in ipairs(segment.parent_statements or {}) do
+        local support = tf_branch_supports[statement]
+        if support ~= nil and support.branches[segment] then
+          if lost_full_expandability then
+            support.maybe_fully_expandable = support.maybe_fully_expandable - 1
+          end
+          if lost_restricted_expandability then
+            support.maybe_restricted_expandable = support.maybe_restricted_expandable - 1
+          end
+          assert(support.maybe_fully_expandable >= 0 and support.maybe_restricted_expandable >= 0)
+          if lost_full_expandability and support.maybe_fully_expandable == 0
+              or lost_restricted_expandability and support.maybe_restricted_expandable == 0 then
+            enqueue_tf_branches(support)
+          end
+        end
+      end
+    end
+  end
+
+  -- Weaken a function call and its enclosing segment when no expandable definition remains.
+  local function update_function_call(segment, statement)
+    local statement_estimate = statement.expandability:get_estimate(expansion_context_type)
+
+    local support = function_definition_supports[statement]
     assert(support ~= nil)
     if statement_estimate.maybe_fully_expandable and support.maybe_fully_expandable == 0 then
       statement_estimate:weaken(false, true, get_expandability_reason(statement, "maybe_fully_expandable"))
@@ -2513,185 +2774,120 @@ local function _determine_expandability_for_type(get_function_definitions, get_f
       statement_estimate:weaken(true, false, get_expandability_reason(statement, "maybe_restricted_expandable"))
     end
 
-    local segment_changed = false
-    if segment_estimate.maybe_fully_expandable and not statement_estimate.maybe_fully_expandable
-      or segment_estimate.maybe_restricted_expandable and not statement_estimate.maybe_restricted_expandable
-    then
-      local expandability_reason = {
-        type = STATEMENT,
-        payload = statement,
-      }
-      if segment_estimate.maybe_fully_expandable and not statement_estimate.maybe_fully_expandable then
-        segment_estimate:weaken(false, true, expandability_reason)
-        segment_changed = true
-      end
-      if segment_estimate.maybe_restricted_expandable and not statement_estimate.maybe_restricted_expandable then
-        segment_estimate:weaken(true, false, expandability_reason)
-        segment_changed = true
-      end
-    end
-
-    if segment_changed and segment.type == REPLACEMENT_TEXT then
-      local other_statement = segment.parent_statement
-      assert(other_statement ~= nil)
-      assert(other_statement.type == FUNCTION_DEFINITION and other_statement.subtype == FUNCTION_DEFINITION_DIRECT)
-      assert(aggregate_expandabilities[other_statement] ~= nil)
-      local parent_estimate = other_statement.expandability:get_estimate(expansion_context_type)
-      local parent_definition_changed = false
-      if parent_estimate.maybe_fully_expandable and not segment_estimate.maybe_fully_expandable
-        or parent_estimate.maybe_restricted_expandable and not segment_estimate.maybe_restricted_expandable
-      then
-        local expandability_reason = {
-          type = SEGMENT,
-          payload = segment,
-        }
-        if parent_estimate.maybe_fully_expandable and not segment_estimate.maybe_fully_expandable then
-          parent_estimate:weaken(false, true, expandability_reason)
-          parent_definition_changed = true
-        end
-        if parent_estimate.maybe_restricted_expandable and not segment_estimate.maybe_restricted_expandable then
-          parent_estimate:weaken(true, false, expandability_reason)
-          parent_definition_changed = true
-        end
-      end
-      if parent_definition_changed then
-        enqueue_function_definition(other_statement)
-      end
-    end
+    local reason = {type = STATEMENT, payload = statement}
+    weaken_segment(
+      segment,
+      statement_estimate.maybe_fully_expandable,
+      statement_estimate.maybe_restricted_expandable,
+      reason
+    )
   end
 
-  while #changed_statement_list > 0 do
-    local statement_and_segment = table.remove(changed_statement_list)
-    local statement, segment = table.unpack(statement_and_segment)
-    changed_statement_index[statement] = nil
-    if statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION then
-      update_function_definition(statement)
-    elseif statement.type == FUNCTION_CALL then
-      assert(segment ~= nil)
-      update_function_call(segment, statement)
+  -- Weaken a conditional statement and its enclosing segment when no expandable branch remains.
+  local function update_tf_branches(support)
+    local maybe_fully_expandable = support.maybe_fully_expandable > 0
+    local maybe_restricted_expandable = support.maybe_restricted_expandable > 0
+
+    -- With no support for a property, every explicit reachable branch witnesses its loss.
+    local reason = {type = SEGMENT, payload = support.representative}
+    local statement = support.statement
+    if statement.type == FUNCTION_CALL then
+      local statement_estimate = statement.expandability:get_estimate(expansion_context_type)
+      statement_estimate:weaken(maybe_fully_expandable, maybe_restricted_expandable, reason)
+    end
+    weaken_segment(support.parent_segment, maybe_fully_expandable, maybe_restricted_expandable, reason)
+  end
+
+  -- Process pending statement and branch-support updates until both worklists are empty.
+  while #changed_statement_list > 0 or #changed_tf_branch_support_list > 0 do
+    if #changed_statement_list > 0 then
+      local statement_and_segment = table.remove(changed_statement_list)
+      local statement, segment = table.unpack(statement_and_segment)
+      changed_statement_index[statement] = nil
+      if statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION then
+        update_function_definition(statement)
+      elseif statement.type == FUNCTION_CALL then
+        assert(segment ~= nil)
+        update_function_call(segment, statement)
+      else
+        error('Unexpected statement type "' .. statement.type .. '"')
+      end
     else
-      error('Unexpected statement type "' .. statement.type .. '"')
+      assert(#changed_tf_branch_support_list > 0)
+      local support = table.remove(changed_tf_branch_support_list)
+      changed_tf_branch_support_index[support] = nil
+      update_tf_branches(support)
     end
   end
 end
 
+-- Determine the expandability of function definitions and segments for a specific expansion context type.
 -- Solve separately for each notion of expandability.
-local function _determine_expandability(get_function_definitions, get_function_calls, states, _, _)
+local function _determine_expandability(...)
   for _, expansion_context_type in ipairs(expansion_context_types) do
-    _determine_expandability_for_type(get_function_definitions, get_function_calls, states, expansion_context_type)
+    _determine_expandability_for_type(expansion_context_type, ...)
   end
-  _determine_expandability_for_type(get_function_definitions, get_function_calls, states)
+  _determine_expandability_for_type(nil, ...)
+end
+
+-- Produce all function (variant) definitions.
+local function get_function_definitions(states)
+  local file_number, statement_number = 1, 0
+  return function()
+    while file_number <= #states do
+      local results = states[file_number].results
+      local statements = results.function_and_variant_definitions
+      assert(statements ~= nil)
+      statement_number = statement_number + 1
+      if statement_number > #statements then
+        file_number, statement_number = file_number + 1, 0
+      else
+        return statements[statement_number]
+      end
+    end
+  end
 end
 
 -- Determine the immediate potential function definitions for a function call or indirect/variant definition using approximate
--- name-based matching. If no function call is provided, produce all indirect/variant definitions relevant for the expandability
--- analysis.
-local function get_function_definitions(states, statement)
+-- name-based matching.
+local function get_name_based_function_definitions_for(states, statement)
   assert(states.results.statement_analysis ~= nil)
 
-  if statement == nil then
-    local file_number, statement_number = 1, 0
-    return function()
+  assert(
+    statement.type == FUNCTION_CALL or
+    statement.type == FUNCTION_VARIANT_DEFINITION or
+    statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
+  )
 
-      -- Advance to the next file.
-      local function next_file()
-        if file_number < #states then
-          file_number, statement_number = file_number + 1, 0
-          return true
-        else
-          assert(file_number == #states)
-          return false
-        end
-      end
+  local csname = statement.type == FUNCTION_CALL and statement.used_csname or statement.base_csname
+  if csname.type ~= TEXT then
+    return empty_iterator
+  end
 
-      -- Advance to the next statement.
-      local function next_statement()
-        while true do
-          assert(file_number <= #states)
-          local state = states[file_number]
-          local other_statements = state.results.statement_analysis.statement_lists.FUNCTION_AND_VARIANT_DEFINITION
-          if #other_statements == 0 then
-            if not next_file() then
-              return false
-            end
-          else
-            assert(#other_statements > 0)
-            if statement_number < #other_statements then
-              statement_number = statement_number + 1
-              local other_statement = other_statements[statement_number]
-              return true, other_statement
-            else
-              assert(statement_number == #other_statements)
-              if not next_file() then
-                return false
-              end
-            end
-          end
-        end
-      end
+  local other_statements = states.results.statement_analysis.text_name_indexes.FUNCTION_AND_VARIANT_DEFINITION[csname.payload]
+  if other_statements == nil then
+    return empty_iterator
+  end
+  assert(#other_statements > 0)
 
-      local has_next_statement, other_statement = next_statement()
-      if not has_next_statement then
-        return nil
-      else
-        assert(other_statement ~= nil)
-        return other_statement
-      end
-    end
-  else
-    assert(
-      statement.type == FUNCTION_CALL or
-      statement.type == FUNCTION_VARIANT_DEFINITION or
-      statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
-    )
-
-    local csname = statement.type == FUNCTION_CALL and statement.used_csname or statement.base_csname
-    if csname.type ~= TEXT then
-      return empty_iterator
-    end
-
-    local other_statements = states.results.statement_analysis.text_name_indexes.FUNCTION_AND_VARIANT_DEFINITION[csname.payload]
-    if other_statements == nil then
-      return empty_iterator
-    end
-    assert(#other_statements > 0)
-
-    local statement_number = 1
-    return function()
-      if statement_number > #other_statements then
-        return nil
-      else
-        local other_statement = other_statements[statement_number]
-        statement_number = statement_number + 1
-        return other_statement
-      end
+  local statement_number = 1
+  return function()
+    if statement_number > #other_statements then
+      return nil
+    else
+      local other_statement = other_statements[statement_number]
+      statement_number = statement_number + 1
+      return other_statement
     end
   end
 end
 
--- Determine the potential function calls for a function (variant) definition, using approximate name-based matching.
--- If no function (variant) definition is provided, produce all function calls relevant for the expandability analysis.
-local function get_function_calls(states, statement)
-  assert(states.results.statement_analysis ~= nil)
-
-  local segments_and_statements
-  if statement == nil then
-    segments_and_statements = states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALLS
-    if #segments_and_statements == 0 then
-      return empty_iterator
-    end
-  else
-    assert(statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION)
-    if statement.defined_csname.type ~= TEXT then
-      return empty_iterator
-    end
-
-    local csname = statement.defined_csname.payload
-    if states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname] == nil then
-      return empty_iterator
-    end
-
-    segments_and_statements = states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname]
+-- Produce all (definite) function calls.
+local function get_function_calls(only_definite, states)
+  local segments_and_statements = states.results[only_definite and "definite_function_calls" or "function_calls"]
+  assert(segments_and_statements ~= nil)
+  if #segments_and_statements == 0 then
+    return empty_iterator
   end
   assert(#segments_and_statements > 0)
 
@@ -2708,16 +2904,115 @@ local function get_function_calls(states, statement)
   end
 end
 
+-- Determine the potential function calls for a function (variant) definition, using approximate name-based matching.
+local function get_name_based_function_calls_for(states, statement)
+  assert(states.results.statement_analysis ~= nil)
+
+  assert(statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION)
+  if statement.defined_csname.type ~= TEXT then
+    return empty_iterator
+  end
+
+  local csname = statement.defined_csname.payload
+  if states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname] == nil then
+    return empty_iterator
+  end
+
+  local segments_and_statements = states.results.statement_analysis.text_name_indexes.DEFINITE_FUNCTION_CALL[csname]
+  assert(#segments_and_statements > 0)
+
+  local statement_number = 1
+  return function()
+    if statement_number > #segments_and_statements then
+      return nil
+    else
+      local segment, other_statement = table.unpack(segments_and_statements[statement_number])
+      assert(other_statement.type == FUNCTION_CALL)
+      statement_number = statement_number + 1
+      return segment, other_statement
+    end
+  end
+end
+
+-- Produce all T- and F-branch segments with known parent statements.
+local function get_all_tf_branches(states)
+  local file_number, segment_number = 1, 0
+  return function()
+    while file_number <= #states do
+      local results = states[file_number].results
+      local segment_type_index = results.segment_type_index or {}
+      local segments = segment_type_index[TF_TYPE_ARGUMENTS] or {}
+      segment_number = segment_number + 1
+      if segment_number > #segments then
+        file_number, segment_number = file_number + 1, 0
+      else
+        local segment = segments[segment_number]
+        if segment.parent_statements ~= nil then
+          return segment
+        end
+      end
+    end
+  end
+end
+
+-- Produce all T- and F-branches of a conditional statement, and indicate whether an implicit expandable alternative
+-- must also be considered.
+local function get_all_tf_branches_for(_, statement)
+  assert(#statement.call_range == 1)
+  local segments = statement.tf_branch_segments
+  assert(segments ~= nil and #segments > 0)
+
+  -- Determine whether both T- and F-branches are specified or if there is an implicit expandable alternative.
+  local has_t_branch, has_f_branch = false, false
+  for _, segment in ipairs(segments) do
+    if segment.subtype == T_TYPE_ARGUMENTS then
+      has_t_branch = true
+    elseif segment.subtype == F_TYPE_ARGUMENTS then
+      has_f_branch = true
+    else
+      error('Unexpected segment subtype "' .. segment.subtype .. '"')
+    end
+  end
+  local has_implicit_branch = not has_t_branch or not has_f_branch
+
+  local segment_number = 0
+  return function()
+    segment_number = segment_number + 1
+    return segments[segment_number]
+  end, has_implicit_branch
+end
+
 -- Determine the expandability of function definitions and segments, using approximate name-based matching to determine
 -- the correspondence between function (variant) definitions and function calls.
-local function determine_expandability(states, ...)
+local function determine_expandability(states, _, _)
   -- Estimate expandability once for all files in the file group, not just individual files.
   if states.results.determined_expandability ~= nil then
     return
   end
   states.results.determined_expandability = true
 
-  return _determine_expandability(get_function_definitions, get_function_calls, states, ...)
+  -- Persistently store the analysis results required by the expandability analysis.
+  assert(states.results.statement_analysis ~= nil)
+  states.results.function_calls = states.results.statement_analysis.statement_lists.FUNCTION_CALL
+  states.results.definite_function_calls = states.results.statement_analysis.statement_lists.DEFINITE_FUNCTION_CALL
+  for _, state in ipairs(states) do
+    local results = state.results
+    results.function_and_variant_definitions = results.statement_analysis.statement_lists.FUNCTION_AND_VARIANT_DEFINITION
+  end
+
+  local function _get_function_calls(...)
+    return get_function_calls(true, ...)
+  end
+
+  return _determine_expandability(
+    get_function_definitions,
+    get_name_based_function_definitions_for,
+    _get_function_calls,
+    get_name_based_function_calls_for,
+    get_all_tf_branches,
+    get_all_tf_branches_for,
+    states
+  )
 end
 
 -- Format a representative chain of control sequences explaining lost expandability.
@@ -3239,17 +3534,66 @@ local function determine_maybe_multiply_defined_functions(states, file_number, _
   end
 end
 
+-- Strengthen the return-value estimates for segments and statements.
+local function strengthen_return_value_estimates(states, file_number, _)
+  assert(states.results.statement_analysis ~= nil)
+
+  local state = states[file_number]
+
+  local results = state.results
+  assert(results.statement_analysis ~= nil)
+
+  -- Strengthen the estimates for all direct function definition statements based on their replacement text segments.
+  -- We can't do this when we create the statements, because the replacement texts haven't had their statements
+  -- recognized at that point.
+  for _, statement in ipairs(results.statement_analysis.statement_lists.DIRECT_FUNCTION_DEFINITION) do
+    if statement.replacement_text_argument.segment_number == nil then
+      statement.maybe_returns_true, statement.maybe_returns_false = true, true
+    else
+      local nested_segment = results.segments[statement.replacement_text_argument.segment_number]
+      statement.maybe_returns_true = statement.maybe_returns_true or nested_segment.maybe_returns_true
+      statement.maybe_returns_false = statement.maybe_returns_false or nested_segment.maybe_returns_false
+    end
+  end
+
+  -- Strengthen the estimates for all segments that contain unrecognized statements without T- or F-branches.
+  for statement_number, statement in ipairs(results.statement_analysis.statement_lists.OTHER_STATEMENT) do
+    if statement.type ~= FUNCTION_CALL and statement.tf_branch_segments == nil then
+      assert(statement.type == OTHER_STATEMENT)
+      local segment = results.statement_analysis.segment_lists.OTHER_STATEMENT[statement_number]
+      segment.maybe_returns_true, segment.maybe_returns_false = true, true
+      -- For replacement text segments, also update the estimate for the parent function definition statement(s).
+      if segment.type == REPLACEMENT_TEXT then
+        for _, parent_statement in ipairs(segment.parent_statements or {}) do
+          parent_statement.maybe_returns_true, parent_statement.maybe_returns_false = true, true
+        end
+      end
+    end
+  end
+end
+
 return {
   determine_expandability = _determine_expandability,
   format_expandability_reason = format_expandability_reason,
+  get_function_calls = get_function_calls,
+  get_function_definitions = get_function_definitions,
+  get_all_tf_branches = get_all_tf_branches,
+  get_all_tf_branches_for = get_all_tf_branches_for,
   is_confused = is_confused,
   name = "semantic analysis",
   name_types = name_types,
   outputs = {
     file_local = {
+      "direct_conditional_function_definitions",
+      "function_and_variant_definitions",
       "statements",
     },
+    group_wide = {
+      "definite_function_calls",
+      "function_calls",
+    },
   },
+  segment_types = new_segment_types,
   statement_types = statement_types,
   statement_confidences = statement_confidences,
   statement_subtypes = statement_subtypes,
@@ -3265,5 +3609,6 @@ return {
     determine_maybe_multiply_declared_variables,
     determine_maybe_multiply_defined_functions,
     determine_maybe_used_functions_and_variables,
+    strengthen_return_value_estimates,
   },
 }

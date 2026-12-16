@@ -13,19 +13,23 @@ local format_csname = lexical_analysis.format_csname
 local get_token_range_to_byte_range = lexical_analysis.get_token_range_to_byte_range
 
 local expansion_context_types = syntactic_analysis.expansion_context_types
-local segment_types = syntactic_analysis.segment_types
 local segment_subtypes = syntactic_analysis.segment_subtypes
 local get_call_range_to_token_range = syntactic_analysis.get_call_range_to_token_range
 
 local _determine_expandability = semantic_analysis.determine_expandability
 local format_expandability_reason = semantic_analysis.format_expandability_reason
+local _get_function_calls = semantic_analysis.get_function_calls
+local _get_function_definitions = semantic_analysis.get_function_definitions
+local get_all_tf_branches = semantic_analysis.get_all_tf_branches
+local get_all_tf_branches_for = semantic_analysis.get_all_tf_branches_for
 local name_types = semantic_analysis.name_types
 local statement_types = semantic_analysis.statement_types
 local statement_subtypes = semantic_analysis.statement_subtypes
 
-local BOOLEAN_EXPRESSION = segment_types.BOOLEAN_EXPRESSION
-local PART = segment_types.PART
-local TF_TYPE_ARGUMENTS = segment_types.TF_TYPE_ARGUMENTS
+local BOOLEAN_EXPRESSION = syntactic_analysis.segment_types.BOOLEAN_EXPRESSION
+local PART = syntactic_analysis.segment_types.PART
+local TF_TYPE_ARGUMENTS = syntactic_analysis.segment_types.TF_TYPE_ARGUMENTS
+local REPLACEMENT_TEXT = semantic_analysis.segment_types.REPLACEMENT_TEXT
 
 local T_TYPE_ARGUMENTS = segment_subtypes.TF_TYPE_ARGUMENTS.T_TYPE_ARGUMENTS
 local F_TYPE_ARGUMENTS = segment_subtypes.TF_TYPE_ARGUMENTS.F_TYPE_ARGUMENTS
@@ -1682,22 +1686,36 @@ local function draw_group_wide_dynamic_edges(states, _, options)
   end
 end
 
--- Determine the immediate potential function definitions for a function call or indirect/variant definition using function call
--- edges. If no function call is provided, produce all indirect/variant definitions relevant for the expandability analysis.
-local function get_function_definitions(states, statement)
-  local other_statement_locations
-  if statement == nil then
-    other_statement_locations = states.results.csname_use.hop_lists[FUNCTION_CALL]
-  else
-    assert(
-      statement.type == FUNCTION_CALL or
-      statement.type == FUNCTION_VARIANT_DEFINITION or
-      statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
-    )
-    other_statement_locations = states.results.csname_use.next_hop_indexes[FUNCTION_CALL][statement]
-    if other_statement_locations == nil then
-      return empty_iterator
+-- Produce all indirect/variant definitions used in function call edges that are relevant for the expandability analysis.
+local function get_called_function_definitions(states)
+  local other_statement_locations = states.results.csname_use.hop_lists[FUNCTION_CALL]
+  assert(other_statement_locations ~= nil)
+
+  local other_statement_number = 1
+  return function()
+    if other_statement_number > #other_statement_locations then
+      return nil
+    else
+      local other_statement_location = other_statement_locations[other_statement_number]
+      local other_statement = get_statement_from_location(states, other_statement_location)
+      other_statement_number = other_statement_number + 1
+      return other_statement
     end
+  end
+end
+
+-- Determine the immediate potential function definitions for a function call or indirect/variant definition using
+-- function call edges.
+local function get_edge_based_function_definitions_for(states, statement)
+  assert(
+    statement.type == FUNCTION_CALL or
+    statement.type == FUNCTION_VARIANT_DEFINITION or
+    statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
+  )
+
+  local other_statement_locations = states.results.csname_use.next_hop_indexes[FUNCTION_CALL][statement]
+  if other_statement_locations == nil then
+    return empty_iterator
   end
   assert(other_statement_locations ~= nil)
 
@@ -1714,18 +1732,31 @@ local function get_function_definitions(states, statement)
   end
 end
 
--- Determine the potential function calls for a function (variant) definition using function call edges.
--- If no function (variant) definition is provided, produce all function calls relevant for the expandability analysis.
-local function get_function_calls(states, statement)
-  local other_statement_locations
-  if statement == nil then
-    other_statement_locations = states.results.csname_use.statement_lists[FUNCTION_CALL]
-  else
-    assert(statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION)
-    other_statement_locations = states.results.csname_use.statement_indexes[FUNCTION_CALL][statement]
-    if other_statement_locations == nil then
-      return empty_iterator
+-- Produce all function call statements used in function call edges that are relevant for the expandability analysis.
+local function get_reachable_function_calls(states)
+  local other_statement_locations = states.results.csname_use.statement_lists[FUNCTION_CALL]
+  assert(other_statement_locations ~= nil)
+
+  local other_statement_number = 1
+  return function()
+    if other_statement_number > #other_statement_locations then
+      return nil
+    else
+      local other_statement_location = other_statement_locations[other_statement_number]
+      local other_statement = get_statement_from_location(states, other_statement_location)
+      other_statement_number = other_statement_number + 1
+      return other_statement_location.chunk.segment, other_statement
     end
+  end
+end
+
+-- Determine the potential function calls for a function (variant) definition using function call edges.
+local function get_edge_based_function_calls_for(states, statement)
+  assert(statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION)
+
+  local other_statement_locations = states.results.csname_use.statement_indexes[FUNCTION_CALL][statement]
+  if other_statement_locations == nil then
+    return empty_iterator
   end
   assert(other_statement_locations ~= nil)
 
@@ -1742,9 +1773,22 @@ local function get_function_calls(states, statement)
   end
 end
 
+-- Produce all potentially executable T- and F-branches.
+local function get_reachable_tf_branches(states)
+  -- TODO: For now, static branch edges do not distinguish feasible alternatives from infeasible ones.
+  return get_all_tf_branches(states)
+end
+
+-- Produce all potentially executable T- and F-branches of a conditional statement, and indicate whether an implicit
+-- expandable alternative must also be considered.
+local function get_reachable_tf_branches_for(states, statement)
+  -- TODO: For now, static branch edges do not distinguish feasible alternatives from infeasible ones.
+  return get_all_tf_branches_for(states, statement)
+end
+
 -- Determine the expandability of function definitions and segments, using function call edges to determine the correspondence
 -- between function (variant) definitions and function calls.
-local function determine_expandability(states, ...)
+local function determine_expandability(states, _, _)
   -- Estimate expandability once for all files in the file group, not just individual files.
   if states.results.determined_expandability ~= nil then
     return
@@ -1753,7 +1797,15 @@ local function determine_expandability(states, ...)
 
   assert(states.results.drew_dynamic_edges)
 
-  return _determine_expandability(get_function_definitions, get_function_calls, states, ...)
+  return _determine_expandability(
+    get_called_function_definitions,
+    get_edge_based_function_definitions_for,
+    get_reachable_function_calls,
+    get_edge_based_function_calls_for,
+    get_reachable_tf_branches,
+    get_reachable_tf_branches_for,
+    states
+  )
 end
 
 -- Report any issues related to the expandability analysis.
@@ -1797,6 +1849,161 @@ local function report_expandability_issues(states, file_number, _)
       local initial_csname = statement.defined_csname.transcript
       local context = format_expandability_reason(statement, expandability_type, "not_restricted_expandable_reason", initial_csname)
       issues:add("w512", "defined an unexpandable function as unprotected", byte_range, context)
+    end
+  end
+end
+
+-- Determine the return values of function definitions and segments, using function call edges, for a specific return
+-- value type.
+local function determine_return_values_for_type(states, return_value_type)
+  assert(states.results.drew_dynamic_edges)
+
+  local function get_function_definitions()
+    return _get_function_definitions(states)
+  end
+
+  local function get_function_definitions_for(statement)
+    return get_edge_based_function_definitions_for(states, statement)
+  end
+
+  local function get_function_calls()
+    return _get_function_calls(false, states)
+  end
+
+  local function get_tf_branches()
+    return get_reachable_tf_branches(states)
+  end
+
+  local objects, dependents = {}, {}
+
+  -- Record a dependency along which return-value estimates propagate.
+  local function add_dependency(object, dependent)
+    assert(objects[object] ~= nil)
+    assert(objects[dependent] ~= nil)
+    if dependents[object] == nil then
+      dependents[object] = {}
+    end
+    dependents[object][dependent] = true
+  end
+
+  -- Record an object whose return-value estimates may be strengthened.
+  local function add_object(object)
+    if objects[object] then
+      return
+    end
+    assert(object[return_value_type] ~= nil)
+    objects[object] = true
+    if object.type == REPLACEMENT_TEXT then
+      for _, parent_statement in ipairs(object.parent_statements) do
+        add_dependency(object, parent_statement)
+      end
+    end
+  end
+
+  -- Record all function (variant) definitions.
+  for statement in get_function_definitions() do
+    add_object(statement)
+  end
+
+  -- Record dependencies between function (variant) definitions.
+  for statement in get_function_definitions() do
+    if (
+      statement.type == FUNCTION_VARIANT_DEFINITION or
+      statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
+    ) then
+      -- Propagate estimates from potential base function definitions.
+      local has_base_function_definitions = false
+      for other_statement in get_function_definitions_for(statement) do
+        add_dependency(other_statement, statement)
+        has_base_function_definitions = true
+      end
+      if not has_base_function_definitions then
+        statement[return_value_type] = true
+      end
+    end
+  end
+
+  -- Propagate estimates from potentially executable branches to their enclosing segments.
+  for segment in get_tf_branches() do
+    assert(segment.parent_segment ~= nil)
+    add_object(segment)
+    add_object(segment.parent_segment)
+    add_dependency(segment, segment.parent_segment)
+  end
+
+  -- Record function calls and their dependencies.
+  for segment, statement in get_function_calls() do
+    add_object(segment)
+
+    -- Propagate estimates from potential function definitions to calling segments.
+    local has_function_definitions = false
+    for other_statement in get_function_definitions_for(statement) do
+      if not other_statement.is_conditional then
+        add_dependency(other_statement, segment)
+      end
+      has_function_definitions = true
+    end
+    if not has_function_definitions and statement.tf_branch_segments == nil then
+      segment[return_value_type] = true
+    end
+  end
+
+  local changed_object_list = {}
+
+  -- Enqueue the positive estimates.
+  for object in pairs(objects) do
+    if object[return_value_type] then
+      table.insert(changed_object_list, object)
+    end
+  end
+
+  -- Propagate positive estimates to dependent objects.
+  while #changed_object_list > 0 do
+    local object = table.remove(changed_object_list)
+    for dependent in pairs(dependents[object] or {}) do
+      if not dependent[return_value_type] then
+        dependent[return_value_type] = true
+        table.insert(changed_object_list, dependent)
+      end
+    end
+  end
+end
+
+-- Determine the return values of function definitions and segments, using function call edges.
+-- Solve separately for each return value type.
+local function determine_return_values(states, _, _)
+  -- Estimate return values once for all files in the file group.
+  if states.results.determined_return_values ~= nil then
+    return
+  end
+  states.results.determined_return_values = true
+
+  for _, return_value_type in ipairs({"maybe_returns_true", "maybe_returns_false"}) do
+    determine_return_values_for_type(states, return_value_type)
+  end
+end
+
+-- Report any issues related to the return-value analysis.
+local function report_return_value_issues(states, file_number, _)
+  local state = states[file_number]
+
+  local content = state.content
+  local results = state.results
+  local issues = state.issues
+
+  for segment_number, segment in ipairs(results.direct_conditional_function_definitions.segments) do
+    local statement = results.direct_conditional_function_definitions.statements[segment_number]
+    local part_number = segment.location.part_number
+    local tokens = results.tokens[part_number]
+
+    local call_range_to_token_range = get_call_range_to_token_range(segment.calls, #tokens)
+    local token_range_to_byte_range = get_token_range_to_byte_range(tokens, #content)
+
+    if not statement.maybe_returns_true and not statement.maybe_returns_false then
+      local token_range = call_range_to_token_range(statement.call_range)
+      local byte_range = token_range_to_byte_range(token_range)
+      local context = format_csname(statement.defined_csname.transcript)
+      issues:add("e513", "conditional function with no return value", byte_range, context)
     end
   end
 end
@@ -2161,6 +2368,8 @@ return {
     draw_group_wide_dynamic_edges,
     determine_expandability,
     report_expandability_issues,
+    determine_return_values,
+    report_return_value_issues,
     determine_min_reaching_nesting_depth,
     report_reaching_definition_issues,
   },
