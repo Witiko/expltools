@@ -76,15 +76,17 @@ This version of explcheck has made the following changes to third-party Git
 submodules and other dependencies:
 
 - Update the `latex3` submodule from 2026-09-09 to 2026-11-26. (b7ae156, d452c6b)
+- Update the `latex3` submodule from 2026-11-26 to 2026-12-08. (be527b0)
 
 #### Continuous integration
 
 This version of explcheck has made the following changes to our continuous
 integration (CI):
 
-- Always run all checks in scheduled CI runs. (f4f215f)
+- Always run all checks in scheduled CI runs. (f4f215f, 47de01f)
 - Run all code checks after the third-party submodules have been updated. (b7ae156)
-- Run all checks after the workflow file has been updated. (d39cde0)
+- Run all checks after the workflow file has been updated. (4b0edbc)
+- Run third-party submodule check after the submodules have been updated. (47de01f)
 - Downgrade the `automatic-review.yml` workflow to
   `anthropics/claude-code-action@v1.0.247`. (77ef74e)
 

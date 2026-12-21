@@ -15,9 +15,64 @@ concurrency:
 env:
   DEBIAN_FRONTEND: noninteractive
 jobs:
+  code-changes:
+    name: Detect code changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      third-party: ${{ github.event_name == 'schedule' || steps.filter.outputs.third-party }}
+      luacheck: ${{ github.event_name == 'schedule' || steps.filter.outputs.luacheck }}
+      explcheck: ${{ github.event_name == 'schedule' || steps.filter.outputs.explcheck }}
+      shellcheck: ${{ github.event_name == 'schedule' || steps.filter.outputs.shellcheck }}
+      unit-tests: ${{ github.event_name == 'schedule' || steps.filter.outputs.unit-tests }}
+      regression-tests: ${{ github.event_name == 'schedule' || steps.filter.outputs.regression-tests }}
+    steps:
+      - name: Checkout repository
+        if: github.event_name != 'schedule'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Detect code changes
+        if: github.event_name != 'schedule'
+        id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          base: ${{ github.ref }}
+          filters: |
+            third-party:
+              - .github/workflows/main.yml
+              - 'third-party/**'
+            luacheck:
+              - .github/workflows/main.yml
+              - .luacheckrc
+              - README.md
+              - '**/*.lua'
+              - 'third-party/**'
+            explcheck:
+              - .github/workflows/main.yml
+              - 'explcheck/support/**.tex'
+              - 'explcheck/support/**.sty'
+              - 'explcheck/support/**.cls'
+            shellcheck:
+              - .github/workflows/main.yml
+              - '**/*.sh'
+            unit-tests:
+              - .github/workflows/main.yml
+              - 'explcheck/src/**'
+              - 'explcheck/testfiles/**'
+              - 'third-party/**'
+            regression-tests:
+              - .github/workflows/main.yml
+              - .explcheckrc
+              - 'explcheck/src/**'
+              - 'explcheck/testfiles/**'
+              - 'third-party/**'
   third-party:
-    if: github.event_name == 'schedule'
     name: Check third-party submodules
+    needs: code-changes
+    if: needs.code-changes.outputs.third-party == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -61,60 +116,10 @@ jobs:
           else
             printf 'Submodule "third-party/lua-toml" (%s) is up-to-date with the remote branch "dev".\n' "$CURRENT_SHA"
           fi
-  code-changes:
-    name: Detect code changes
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      luacheck: ${{ github.event_name == 'schedule' || steps.filter.outputs.luacheck }}
-      explcheck: ${{ github.event_name == 'schedule' || steps.filter.outputs.explcheck }}
-      shellcheck: ${{ github.event_name == 'schedule' || steps.filter.outputs.shellcheck }}
-      unit-tests: ${{ github.event_name == 'schedule' || steps.filter.outputs.unit-tests }}
-      regression-tests: ${{ github.event_name == 'schedule' || steps.filter.outputs.regression-tests }}
-    steps:
-      - name: Checkout repository
-        if: github.event_name != 'schedule'
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Detect code changes
-        if: github.event_name != 'schedule'
-        id: filter
-        uses: dorny/paths-filter@v4
-        with:
-          base: ${{ github.ref }}
-          filters: |
-            luacheck:
-              - .github/workflows/main.yml
-              - .luacheckrc
-              - README.md
-              - '**/*.lua'
-              - 'third-party/**'
-            explcheck:
-              - .github/workflows/main.yml
-              - 'explcheck/support/**.tex'
-              - 'explcheck/support/**.sty'
-              - 'explcheck/support/**.cls'
-            shellcheck:
-              - .github/workflows/main.yml
-              - '**/*.sh'
-            unit-tests:
-              - .github/workflows/main.yml
-              - 'explcheck/src/**'
-              - 'explcheck/testfiles/**'
-              - 'third-party/**'
-            regression-tests:
-              - .github/workflows/main.yml
-              - .explcheckrc
-              - 'explcheck/src/**'
-              - 'explcheck/testfiles/**'
-              - 'third-party/**'
   luacheck:
     name: Check code style (Lua)
     needs: code-changes
-    if: github.event_name != 'schedule' && needs.code-changes.outputs.luacheck == 'true'
+    if: needs.code-changes.outputs.luacheck == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -177,7 +182,7 @@ jobs:
   explcheck:
     name: Check code style (expl3)
     needs: code-changes
-    if: github.event_name != 'schedule' && needs.code-changes.outputs.explcheck == 'true'
+    if: needs.code-changes.outputs.explcheck == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -207,7 +212,7 @@ jobs:
   shellcheck:
     name: Check code style (Bash)
     needs: code-changes
-    if: github.event_name != 'schedule' && needs.code-changes.outputs.shellcheck == 'true'
+    if: needs.code-changes.outputs.shellcheck == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -217,7 +222,7 @@ jobs:
   unit-tests:
     name: Run unit tests
     needs: code-changes
-    if: github.event_name != 'schedule' && needs.code-changes.outputs.unit-tests == 'true'
+    if: needs.code-changes.outputs.unit-tests == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -240,7 +245,7 @@ jobs:
   regression-tests:
     name: Run regression tests
     needs: code-changes
-    if: github.event_name != 'schedule' && needs.code-changes.outputs.regression-tests == 'true'
+    if: needs.code-changes.outputs.regression-tests == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -401,10 +406,11 @@ jobs:
           echo 'Could not remove any sections or options.'
   artifacts:
     name: Build and publish artifacts
-    needs: [code-changes, luacheck, explcheck, shellcheck, unit-tests, regression-tests]
+    needs: [code-changes, third-party, luacheck, explcheck, shellcheck, unit-tests, regression-tests]
     if: >-
       !cancelled() &&
       needs.code-changes.result == 'success' &&
+      (needs.third-party.result == 'success' || needs.third-party.result == 'skipped') &&
       (needs.luacheck.result == 'success' || needs.luacheck.result == 'skipped') &&
       (needs.explcheck.result == 'success' || needs.explcheck.result == 'skipped') &&
       (needs.shellcheck.result == 'success' || needs.shellcheck.result == 'skipped') &&
