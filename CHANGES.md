@@ -26,9 +26,10 @@ submodules and other dependencies:
 This version of explcheck has made the following changes to our continuous
 integration (CI):
 
-- Always run all checks in scheduled CI runs. (f4f215f)
+- Always run all checks in scheduled CI runs. (f4f215f, 47de01f)
 - Run all code checks after the third-party submodules have been updated. (b7ae156)
-- Run all checks after the workflow file has been updated. (d39cde0)
+- Run all checks after the workflow file has been updated. (4b0edbc)
+- Run third-party submodule check after the submodules have been updated. (47de01f)
 - Downgrade the `automatic-review.yml` workflow to
   `anthropics/claude-code-action@v1.0.247`. (77ef74e)
 
