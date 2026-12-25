@@ -49,6 +49,12 @@ This version of explcheck has fixed the following problems:
   `\prg_new_conditional:` statement rather than to segments using any of
   the defined control sequences.
 
+- Correctly draw `TF_BRANCH_RETURN` edges for conditional branches spanning
+  multiple chunks. (#240)
+
+  Previously, these edges originated from the last chunk of the branch but
+  used the statement number immediately following its first chunk.
+
 - Fix implicit `NEXT_INTERESTING_STATEMENT` pseudo-edges for conditional
   function calls with separately analyzed boolean expressions. (#240)
 
