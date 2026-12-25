@@ -49,6 +49,15 @@ This version of explcheck has fixed the following problems:
   `\prg_new_conditional:` statement rather than to segments using any of
   the defined control sequences.
 
+- Fix implicit `NEXT_INTERESTING_STATEMENT` pseudo-edges for conditional
+  function calls with separately analyzed boolean expressions. (#240)
+
+  Previously, the implicit continuation bypassed the boolean expression.
+  Now, if only one of the `T`- and `F`-branches is represented in the flow
+  graph, the implicit pseudo-edge originates at the end of the boolean
+  expression segment. If both branches are represented, the implicit
+  pseudo-edge is omitted.
+
 #### Warnings and errors
 
 This version of explcheck has made the following changes to the document titled
