@@ -1131,7 +1131,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         end
         for _, segment in ipairs(state.results.segments or {}) do
           for _, chunk in ipairs(segment.chunks or {}) do
-            local previous_interesting_statement_number
+            local previous_interesting_chunk, previous_interesting_statement_number
             local edge_confidence = DEFINITELY
 
             -- Add an implicit pseudo-edge between pairs of successive interesting statements.
@@ -1141,7 +1141,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                 local edge = {
                   type = NEXT_INTERESTING_STATEMENT,
                   from = {
-                    chunk = chunk,
+                    chunk = previous_interesting_chunk,
                     statement_number = previous_interesting_statement_number,
                   },
                   to = {
@@ -1160,7 +1160,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                 interesting_statement_index[chunk][statement_number] = true
                 num_interesting_statements = num_interesting_statements + 1
               end
-              previous_interesting_statement_number = statement_number
+              previous_interesting_chunk, previous_interesting_statement_number = chunk, statement_number
               edge_confidence = DEFINITELY
             end
 
@@ -1175,7 +1175,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                   goto next_statement
                 end
 
-                local has_t_branch, has_f_branch = false, false
+                local condition_end_chunk, condition_end_statement_number
                 if edge_indexes.explicit_out[chunk] ~= nil and edge_indexes.explicit_out[chunk][statement_number] ~= nil then
                   for _, edge in ipairs(edge_indexes.explicit_out[chunk][statement_number]) do
                     -- For fully-resolved function calls and variable uses, cancel the implicit pseudo-edge towards the next
@@ -1185,9 +1185,19 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                       previous_interesting_statement_number = nil
                       goto next_statement
                     end
-                    -- For outgoing T- and F-branches of conditional functions, the behavior depends on whether both branches
-                    -- are present. If the conditional function has a function call or variable use edge, we use the previously
-                    -- described behavior.
+                    -- If the conditional function has a condition, look for outgoing T- and F-branch edges
+                    -- at the end of the corresponding boolean expression segment rather than at the call's statement.
+                    if edge.type == CONDITION then
+                      local condition_segment = edge.to.chunk.segment
+                      condition_end_chunk = condition_segment.chunks[#condition_segment.chunks]
+                      condition_end_statement_number = condition_end_chunk.statement_range:stop() + 1
+                    end
+                  end
+                  -- Conditional branches originate either from the call or from the end of its condition.
+                  local branch_from_chunk = condition_end_chunk or chunk
+                  local branch_from_statement_number = condition_end_statement_number or statement_number
+                  local has_t_branch, has_f_branch = false, false
+                  for _, edge in ipairs(edge_indexes.explicit_out[branch_from_chunk][branch_from_statement_number]) do
                     if edge.type == TF_BRANCH then
                       if edge.subtype == T_BRANCH then
                         has_t_branch = true
@@ -1197,12 +1207,13 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                       end
                     end
                   end
-                  -- If the conditional function has no function call or variable use edge and has both a T- and an F-branch,
-                  -- cancel the implicit pseudo-edge towards the next interesting statement; instead, the reaching definitions
-                  -- will be routed through the branches, at whose end we'll return to the (interesting) statement following the
-                  -- conditional function call.
+                  -- If both branches are represented, the continuation goes through their return edges.
                   if has_t_branch and has_f_branch then
                     previous_interesting_statement_number = nil
+                  elseif condition_end_chunk ~= nil then
+                    -- Otherwise, route the implicit alternative through the condition as well.
+                    previous_interesting_chunk = condition_end_chunk
+                    previous_interesting_statement_number = condition_end_statement_number
                   end
                 end
               end
