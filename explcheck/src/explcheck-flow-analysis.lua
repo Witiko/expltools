@@ -484,7 +484,7 @@ local function draw_file_local_static_edges(states, file_number, _)
               subtype = edge_subtype,
             }
             local return_edge_from_chunk = to_segment.chunks[#to_segment.chunks]
-            local return_edge_from_statement_number = branch_edge_to_chunk.statement_range:stop() + 1
+            local return_edge_from_statement_number = return_edge_from_chunk.statement_range:stop() + 1
             local return_edge = {
               type = TF_BRANCH_RETURN,
               from = {
