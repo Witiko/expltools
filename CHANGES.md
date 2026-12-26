@@ -4,6 +4,117 @@
 
 ### explcheck v0.26.0
 
+#### New features
+
+This version of explcheck has implemented the following new features:
+
+- Perform return-value analysis for conditional functions (`\prg_return_true:`
+  and `\prg_return_false:`) and sorting comparison code
+  (`\sort_return_swapped:` and `\sort_return_same:`). (#240)
+
+  This adds support for the following issues from the document titled
+  [_Warnings and errors for the expl3 analysis tool_][warnings-and-errors]:
+
+  1. E513 (Conditional function with no return value)
+  2. E514 (Comparison code with no return value)
+
+- In the reaching definitions part of the flow analysis, draw `TF_BRANCH`
+  edges from the ends of the replacement texts of user-defined conditional
+  functions to the corresponding `T`- and `F`-branches, pruning edges to
+  branches deemed unreachable by the return-value analysis. (#190, #240)
+
+  The fixed-point algorithm alternates between reaching definitions and
+  return-value analysis until convergence. Changes to the `TF_BRANCH` edges
+  affect which definitions reach individual function calls and, consequently,
+  the estimated return values, which in turn determine the `TF_BRANCH` edges.
+
+- Consider `T`- and `F`-branches of conditional function calls in the
+  expandability analysis. (#240)
+
+  In the semantic analysis, the branches of each conditional function call
+  provide alternative sources of expandability support for the enclosing
+  segment. In the flow analysis, these estimates may be further weakened
+  as unreachable branches are pruned, as described above.
+
+#### Fixes
+
+This version of explcheck has fixed the following problems:
+
+- In the expandability analysis, correctly handle replacement-text segments
+  with multiple parent statements. (#240)
+
+  Previously, if the replacement text of a conditional function or predicate
+  definition lost expandability, this change would only propagate to segments
+  using the last control sequence defined by the corresponding
+  `\prg_new_conditional:` statement rather than to segments using any of
+  the defined control sequences.
+
+- Correctly draw `TF_BRANCH_RETURN` edges for conditional branches spanning
+  multiple chunks. (#240)
+
+  Previously, these edges originated from the last chunk of the branch but
+  used the statement number immediately following its first chunk.
+
+- Fix implicit `NEXT_INTERESTING_STATEMENT` pseudo-edges for conditional
+  function calls with separately analyzed boolean expressions. (#240)
+
+  Previously, the implicit continuation bypassed the boolean expression.
+  Now, if only one of the `T`- and `F`-branches is represented in the flow
+  graph, the implicit pseudo-edge originates at the end of the boolean
+  expression segment. If both branches are represented, the implicit
+  pseudo-edge is omitted.
+
+- Fix potential non-convergence in the reaching definitions algorithm. (#240)
+
+  Previously, implicit `NEXT_INTERESTING_STATEMENT` pseudo-edges were omitted
+  for definitely resolved `VARIABLE_USE` edges. This could cause the
+  estimated dynamic edges and their confidences to oscillate indefinitely,
+  as in the following expl3 code:
+
+  ```tex
+  \cs_new_protected:Nn \example_b:
+    {
+      \tl_use:N \c__example_c_tl
+      \example_b:
+    }
+
+  \tl_const:Nn \c__example_c_tl
+    { \cs_set_protected:Nn \example_b: { } }
+
+  \example_b:
+  ```
+
+  These pseudo-edges are now retained with confidence `MAYBE`, as for
+  `FUNCTION_CALL` edges.
+
+- Fix potential non-termination when resolving indirect function and variable
+  definitions and function variants. (#240)
+
+  Previously, recording intermediate hops could modify reaching definitions
+  shared by multiple paths, introducing cyclic chains of hops. Additionally,
+  the indexing of intermediate function and variable definitions has been
+  corrected.
+
+- Improve the accuracy of confidence estimates in the reaching definitions
+  analysis. (#240)
+
+  Previously, different records of a reaching definition originating from
+  the same statement could be treated as distinct reaching definitions,
+  unnecessarily weakening their confidence to `MAYBE` when merging incoming
+  paths in the flow graph.
+
+#### Warnings and errors
+
+This version of explcheck has made the following changes to the document titled
+[_Warnings and errors for the expl3 analysis tool_][warnings-and-errors]:
+
+- Remove the planned issue E514 (Conditional function with no return value)
+  that duplicated the planned issue E513 with the same description. (#240)
+
+  This shifts the identifiers of all subsequent planned issues down by one,
+  including E515 (Comparison code with no return value), which is implemented
+  in #240 under the new identifier E514.
+
 #### Documentation
 
 This version of explcheck has made the following improvements to the documentation:

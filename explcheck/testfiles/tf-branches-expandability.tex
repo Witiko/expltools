@@ -1,0 +1,83 @@
+% Both explicit branches are unexpandable.
+\bool_set:Nn \l_tmpa_bool
+  {
+    \bool_if:NTF \l_tmpb_bool  % noqa: e428
+      { \tl_clear:N \l_tmpa_tl \c_true_bool }
+      { \tl_clear:N \l_tmpa_tl \c_false_bool }
+  }
+
+% Either explicit branch can provide expandability support.
+\bool_set:Nn \l_tmpa_bool
+  {
+    \bool_if:NTF \l_tmpb_bool
+      { \c_true_bool }
+      { \tl_clear:N \l_tmpa_tl \c_false_bool }
+  }
+\bool_set:Nn \l_tmpa_bool
+  {
+    \bool_if:NTF \l_tmpb_bool
+      { \tl_clear:N \l_tmpa_tl \c_true_bool }
+      { \c_false_bool }
+  }
+
+% An implicit empty branch can also provide support.
+\bool_set:Nn \l_tmpa_bool
+  {
+    \bool_if:NT \l_tmpb_bool { \tl_clear:N \l_tmpa_tl }
+    \c_true_bool
+  }
+\bool_set:Nn \l_tmpa_bool
+  {
+    \bool_if:NF \l_tmpb_bool { \tl_clear:N \l_tmpa_tl }
+    \c_false_bool
+  }
+
+% Different conditional calls impose independent constraints.
+\bool_set:Nn \l_tmpa_bool
+  {
+    \bool_if:NTF \l_tmpb_bool  % noqa: e428
+      { \c_true_bool }
+      { \c_false_bool }
+    &&
+    \bool_if:NTF \l_tmpb_bool
+      { \tl_clear:N \l_tmpa_tl \c_true_bool }
+      { \tl_clear:N \l_tmpa_tl \c_false_bool }
+  }
+
+% Loss of support propagates through nested branches.
+\bool_set:Nn \l_tmpa_bool
+  {
+    \bool_if:NTF \l_tmpb_bool  % noqa: e428
+      {
+        \bool_if:NTF \l_tmpb_bool
+          { \tl_clear:N \l_tmpa_tl \c_true_bool }
+          { \tl_clear:N \l_tmpa_tl \c_false_bool }
+      }
+      { \tl_clear:N \l_tmpa_tl \c_false_bool }
+  }
+\bool_set:Nn \l_tmpa_bool
+  {
+    \bool_if:NTF \l_tmpb_bool
+      {
+        \bool_if:NTF \l_tmpb_bool
+          { \tl_clear:N \l_tmpa_tl \c_true_bool }
+          { \tl_clear:N \l_tmpa_tl \c_false_bool }
+      }
+      { \c_false_bool }
+  }
+
+% Loss of support through user-defined function calls.
+\cs_new_protected:Nn \example_unexpandable:
+  { \tl_clear:N \l_tmpa_tl \c_true_bool }
+\bool_set:Nn \l_tmpa_bool
+  {
+    \bool_if:NTF \l_tmpb_bool  % noqa: e428
+      { \example_unexpandable: }
+      { \example_unexpandable: }
+  }
+\bool_set:Nn \l_tmpa_bool
+  {
+    \bool_if:NTF \l_tmpb_bool
+      { \example_unexpandable: }
+      { \c_false_bool }
+  }

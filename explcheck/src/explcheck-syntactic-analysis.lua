@@ -556,6 +556,7 @@ local function get_calls(states, file_number, options, part_number, segment)
               argument.segment_number = add_segment(states, file_number, options, part_number, nested_segment)
             end
           elseif argument.specifier == "T" or argument.specifier == "F" then
+            segment.has_nested_tf_branch_segments = true
             local nested_segment = {
               type = TF_TYPE_ARGUMENTS,
               subtype = argument.specifier == "T" and T_TYPE_ARGUMENTS or F_TYPE_ARGUMENTS,
@@ -567,6 +568,8 @@ local function get_calls(states, file_number, options, part_number, segment)
                 map_back = map_back,
                 map_forward = map_forward,
               },
+              -- The following attributes are specific to the type.
+              parent_segment = segment,
             }
             argument.segment_number = add_segment(states, file_number, options, part_number, nested_segment)
           elseif argument.specifier == "V" then
@@ -906,6 +909,8 @@ add_segment = function(states, file_number, options, part_number, segment)
   assert(results.segments ~= nil)
   assert(results.segment_type_index ~= nil)
   segment.expandability = new_expandability()  -- later weakened by `get_calls()` and following analyses
+  segment.maybe_returns_true, segment.maybe_returns_false = false, false  -- later strengthened by following analyses
+  segment.has_nested_tf_branch_segments = false  -- later refined by `get_calls()`
   if segment.min_reaching_nesting_depth == nil then
     assert(segment.nesting_depth ~= nil)
     segment.min_reaching_nesting_depth = segment.nesting_depth  -- later refined by the flow analysis

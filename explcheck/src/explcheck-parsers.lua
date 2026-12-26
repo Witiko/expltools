@@ -343,6 +343,16 @@ local expl3_unexpandable_variable_or_constant_csname = (
   * eof
 )
 
+local expl3_conditional_function_return_csname = (
+  P("prg_return_")
+  * (
+    P("true") * Cc(true)
+    + P("false") * Cc(false)
+  )
+  * colon
+  * eof
+)
+
 local expl3_well_known_prefixes = (
   expl3_variable_or_constant_type
   + P("benchmark")
@@ -1216,6 +1226,7 @@ return {
   eof = eof,
   expansionless_argument_specifier = expansionless_argument_specifier,
   expl3_catcodes = expl3_catcodes,
+  expl3_conditional_function_return_csname = expl3_conditional_function_return_csname,
   expl3_csname_history = expl3_csname_history,
   expl3_deprecated_csname = expl3_deprecated_csname,
   expl3_endlinechar = expl3_endlinechar,
