@@ -95,6 +95,14 @@ This version of explcheck has fixed the following problems:
   the indexing of intermediate function and variable definitions has been
   corrected.
 
+- Improve the accuracy of confidence estimates in the reaching definitions
+  analysis. (#240)
+
+  Previously, different records of a reaching definition originating from
+  the same statement could be treated as distinct reaching definitions,
+  unnecessarily weakening their confidence to `MAYBE` when merging incoming
+  paths in the flow graph.
+
 #### Warnings and errors
 
 This version of explcheck has made the following changes to the document titled
