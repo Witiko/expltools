@@ -1168,9 +1168,9 @@ local function draw_group_wide_dynamic_edges(states, _, options)
               if is_interesting(chunk, statement_number) then
                 record_interesting_statement(statement_number)
 
-                -- For potential function calls, reduce the confidence of the implicit pseudo-edge towards the next interesting
-                -- statement, since we'll maybe not take that pseudo-edge and make the function call instead.
-                if statement.type == FUNCTION_CALL then
+                -- Retain the implicit pseudo-edge for potential function calls and variable uses, but reduce its confidence to MAYBE.
+                -- Omitting this edge for fully resolved calls or uses could cause the outer fixed-point algorithm to oscillate.
+                if statement.type == FUNCTION_CALL or statement.type == VARIABLE_USE then
                   edge_confidence = MAYBE
                   goto next_statement
                 end
@@ -1178,13 +1178,6 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                 local condition_end_chunk, condition_end_statement_number
                 if edge_indexes.explicit_out[chunk] ~= nil and edge_indexes.explicit_out[chunk][statement_number] ~= nil then
                   for _, edge in ipairs(edge_indexes.explicit_out[chunk][statement_number]) do
-                    -- For fully-resolved function calls and variable uses, cancel the implicit pseudo-edge towards the next
-                    -- interesting statement; instead, the reaching definitions will be routed through the replacement/definition text
-                    -- of the function/variable, at whose end we'll return to the (interesting) statement following the function call.
-                    if (edge.type == FUNCTION_CALL or edge.type == VARIABLE_USE) and edge.confidence == DEFINITELY then
-                      previous_interesting_statement_number = nil
-                      goto next_statement
-                    end
                     -- If the conditional function has a condition, look for outgoing T- and F-branch edges
                     -- at the end of the corresponding boolean expression segment rather than at the call's statement.
                     if edge.type == CONDITION then
