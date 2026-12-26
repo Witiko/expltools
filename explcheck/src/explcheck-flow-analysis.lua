@@ -1461,14 +1461,10 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                   = other_definition.chunk, other_definition.macro_statement_number, other_definition.statement_number
                 local other_statement = get_statement(states, other_chunk, other_macro_statement_number, other_statement_number)
                 assert(is_well_behaved(other_statement))
-                -- Weaken the base function/variant definition confidence.
-                local combined_definition
-                if definition.confidence < other_definition.confidence then
-                  combined_definition = make_shallow_copy(other_definition)
-                  combined_definition.confidence = definition.confidence
-                else
-                  combined_definition = other_definition
-                end
+                -- Copy the base definition before weakening its confidence or recording a hop, so that the hop chain
+                -- cannot modify any reaching definitions or other hop chains.
+                local combined_definition = make_shallow_copy(other_definition)
+                combined_definition.confidence = math.min(definition.confidence, other_definition.confidence)
                 -- Record the next hop towards the function call or variable use.
                 combined_definition.next_hop = definition
                 table.insert(intermediate_reaching_definition_list, combined_definition)
@@ -1541,8 +1537,8 @@ local function draw_group_wide_dynamic_edges(states, _, options)
           do
             local definition = csname_definition
             while definition.next_hop ~= nil do
-              table.insert(hops, definition)
               definition = definition.next_hop
+              table.insert(hops, definition)
             end
           end
 
@@ -1665,25 +1661,26 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         table.insert(unprotected_function_definition_lists[definition_file_number], definition)
       end
 
-      -- Index the hops from the direct function/variable definitions to the function/variable calls.
-      if next_hop_index[csname_use_statement] == nil then
-        next_hop_index[csname_use_statement] = {}
-      end
-      table.insert(next_hop_index[csname_use_statement], definition)
-      for hop_number, other_definition in ipairs(edge.hops) do
-        if hop_number < #edge.hops then
-          local other_statement = get_statement_from_location(states, other_definition)
+      -- Index the immediate base definitions of each indirect/variant definition and function call/variable use.
+      local previous_definition
+      for _, other_definition in ipairs(edge.hops) do
+        local other_statement = get_statement_from_location(states, other_definition)
+        if previous_definition ~= nil then
           if next_hop_index[other_statement] == nil then
             next_hop_index[other_statement] = {}
           end
-          local next_definition = edge.hops[hop_number + 1]
-          table.insert(next_hop_index[other_statement], next_definition)
+          table.insert(next_hop_index[other_statement], previous_definition)
         end
-        if seen_hops[other_definition] == nil then
-          seen_hops[other_definition] = true
+        if seen_hops[other_statement] == nil then
+          seen_hops[other_statement] = true
           table.insert(hop_list, other_definition)
         end
+        previous_definition = other_definition
       end
+      if next_hop_index[csname_use_statement] == nil then
+        next_hop_index[csname_use_statement] = {}
+      end
+      table.insert(next_hop_index[csname_use_statement], previous_definition)
 
       ::next_edge::
     end
