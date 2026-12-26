@@ -64,6 +64,29 @@ This version of explcheck has fixed the following problems:
   expression segment. If both branches are represented, the implicit
   pseudo-edge is omitted.
 
+- Fix potential non-convergence in the reaching definitions algorithm. (#240)
+
+  Previously, implicit `NEXT_INTERESTING_STATEMENT` pseudo-edges were omitted
+  for definitely resolved `VARIABLE_USE` edges. This could cause the
+  estimated dynamic edges and their confidences to oscillate indefinitely,
+  as in the following expl3 code:
+
+  ```tex
+  \cs_new_protected:Nn \example_b:
+    {
+      \tl_use:N \c__example_c_tl
+      \example_b:
+    }
+
+  \tl_const:Nn \c__example_c_tl
+    { \cs_set_protected:Nn \example_b: { } }
+
+  \example_b:
+  ```
+
+  These pseudo-edges are now retained with confidence `MAYBE`, as for
+  `FUNCTION_CALL` edges.
+
 #### Warnings and errors
 
 This version of explcheck has made the following changes to the document titled
