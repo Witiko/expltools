@@ -723,15 +723,19 @@ local function get_incoming_reaching_definitions(reaching_definition_type, state
             in_degree = in_degree + 1
             local reaching_definition_list = reaching_definitions.lists[edge.from.chunk][edge.from.statement_number]
             for _, definition in ipairs(reaching_definition_list) do
-              -- Record the different incoming definitions together with the corresponding edge confidences.
-              if original_incoming_definition_index[definition] == nil then
-                assert(original_incoming_definition_edge_confidence_lists[definition] == nil)
+              -- Record the different incoming definitions by their originating statements, together with the edge confidences.
+              local statement = get_statement_from_location(states, definition)
+              if original_incoming_definition_index[statement] == nil then
                 table.insert(original_incoming_definition_list, definition)
-                original_incoming_definition_index[definition] = #original_incoming_definition_list
+                original_incoming_definition_index[statement] = #original_incoming_definition_list
                 table.insert(original_incoming_definition_edge_confidence_lists, {})
                 assert(#original_incoming_definition_edge_confidence_lists == #original_incoming_definition_list)
               end
-              local definition_number = original_incoming_definition_index[definition]
+              local definition_number = original_incoming_definition_index[statement]
+              -- Keep the weakest confidence of a definition reaching the current statement along multiple edges.
+              if definition.confidence < original_incoming_definition_list[definition_number].confidence then
+                original_incoming_definition_list[definition_number] = definition
+              end
               table.insert(original_incoming_definition_edge_confidence_lists[definition_number], edge.confidence)
             end
           end
