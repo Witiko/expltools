@@ -87,6 +87,14 @@ This version of explcheck has fixed the following problems:
   These pseudo-edges are now retained with confidence `MAYBE`, as for
   `FUNCTION_CALL` edges.
 
+- Fix potential non-termination when resolving indirect function and variable
+  definitions and function variants. (#240)
+
+  Previously, recording intermediate hops could modify reaching definitions
+  shared by multiple paths, introducing cyclic chains of hops. Additionally,
+  the indexing of intermediate function and variable definitions has been
+  corrected.
+
 #### Warnings and errors
 
 This version of explcheck has made the following changes to the document titled
