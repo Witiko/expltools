@@ -1001,6 +1001,158 @@ local function have_reaching_changed(
   return false
 end
 
+-- Widen the confidences of dynamic edges while their topology is unchanged.
+local function widen_dynamic_edge_confidences(
+  states,
+  previous_index,
+  num_previous_edges,
+  function_call_edges,
+  variable_use_edges,
+  any_inner_analysis_truncated
+)
+  local current_index = {}
+  local topology_changed = #function_call_edges + #variable_use_edges ~= num_previous_edges
+  local num_preserved_correspondences = 0
+  for _, edges_and_edge_types in ipairs({
+    {function_call_edges, FUNCTION_CALL, FUNCTION_CALL_RETURN},
+    {variable_use_edges, VARIABLE_USE, VARIABLE_USE_RETURN},
+  }) do
+    -- Every correspondence between a call/use statement and a direct definition produces a pair of edges.
+    local edges, use_edge_type, return_edge_type = table.unpack(edges_and_edge_types)
+    assert(#edges % 2 == 0)
+    for edge_number = 1, #edges, 2 do
+      local use_edge, return_edge = edges[edge_number], edges[edge_number + 1]
+      assert(use_edge.type == use_edge_type)
+      assert(return_edge.type == return_edge_type)
+      assert(use_edge.confidence == return_edge.confidence)
+      local use_statement = get_statement_from_location(states, use_edge.from)
+      assert(#use_edge.hops > 0)
+      local definition_statement = get_statement_from_location(states, use_edge.hops[1])
+      if current_index[use_statement] == nil then
+        current_index[use_statement] = {}
+      end
+      assert(current_index[use_statement][definition_statement] == nil)
+      current_index[use_statement][definition_statement] = {use_edge = use_edge, return_edge = return_edge}
+      if previous_index[use_statement] == nil or previous_index[use_statement][definition_statement] == nil then
+        topology_changed = true
+      else
+        num_preserved_correspondences = num_preserved_correspondences + 1
+      end
+    end
+  end
+
+  -- Correspondences can only disappear if an inner reaching definitions analysis has been truncated.
+  if not any_inner_analysis_truncated then
+    assert(2 * num_preserved_correspondences == num_previous_edges)
+  end
+
+  -- Newly discovered correspondences can strengthen existing confidence estimates. Reset all history when the topology
+  -- changes by keeping the freshly estimated confidences, including those of previously weakened correspondences.
+  if not topology_changed then
+    for use_statement, definition_index in pairs(current_index) do
+      for definition_statement, history in pairs(definition_index) do
+        local previous_history = previous_index[use_statement][definition_statement]
+        assert(previous_history ~= nil)
+        -- An initially uncertain confidence can strengthen once, but once weakened from DEFINITELY to MAYBE, keep it
+        -- at MAYBE until the topology changes. Thus, each correspondence can change confidence at most twice.
+        if previous_history.weakened or
+            (previous_history.use_edge.confidence == DEFINITELY and history.use_edge.confidence == MAYBE) then
+          history.weakened = true
+          history.use_edge.confidence, history.return_edge.confidence = MAYBE, MAYBE
+        end
+      end
+    end
+  end
+  return current_index
+end
+
+-- Count the potential correspondences between well-behaved calls/uses and direct definitions, ignoring reaching definitions.
+local function count_potential_correspondences(states, function_call_list, variable_use_list, csname_definition_list)
+  -- Index direct definitions by their defined csnames and record the potential base csnames of indirect/variant definitions.
+  local num_direct_definitions, base_csname_index = {}, {}
+  for _, chunk_and_statement_number in ipairs(csname_definition_list) do
+    local chunk, statement_number = table.unpack(chunk_and_statement_number)
+    local results = states[chunk.segment.location.file_number].results
+    local macro_statement = get_statement(states, chunk, statement_number)
+    assert(macro_statement.type == FUNCTION_AND_VARIABLE_DEFINITIONS)
+    for _, statement in ipairs(macro_statement.statements) do
+      if not is_well_behaved(statement) or statement.type == FUNCTION_UNDEFINITION then
+        goto next_statement
+      end
+      assert(statement.defined_csname.type == TEXT)
+      local defined_csname = statement.defined_csname.payload
+      if statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_DIRECT
+          or statement.type == VARIABLE_DEFINITION and statement.subtype == VARIABLE_DEFINITION_DIRECT then
+        local text_argument = statement.type == FUNCTION_DEFINITION and statement.replacement_text_argument
+          or statement.definition_text_argument
+        local segment_number = text_argument.segment_number
+        -- Only definitions with nonempty, analyzed replacement/definition texts can produce dynamic edges.
+        if segment_number ~= nil then
+          local segment = results.segments[segment_number]
+          if segment.chunks ~= nil and #segment.chunks > 0 then
+            if num_direct_definitions[defined_csname] == nil then
+              num_direct_definitions[defined_csname] = 0
+            end
+            num_direct_definitions[defined_csname] = num_direct_definitions[defined_csname] + 1
+          end
+        end
+      else
+        assert(
+          statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
+          or statement.type == VARIABLE_DEFINITION and statement.subtype == VARIABLE_DEFINITION_INDIRECT
+          or statement.type == FUNCTION_VARIANT_DEFINITION
+        )
+        if statement.base_csname.type ~= TEXT then
+          goto next_statement
+        end
+        local base_csname = statement.base_csname.payload
+        if base_csname_index[defined_csname] == nil then
+          base_csname_index[defined_csname] = {}
+        end
+        base_csname_index[defined_csname][base_csname] = true
+      end
+      ::next_statement::
+    end
+  end
+
+  -- For each distinct used csname, count all direct definitions whose names are reachable through zero or more potential base-name
+  -- relationships. Visit each name only once, even in the presence of cyclic or overlapping chains of indirect definitions. Ignoring where
+  -- the definitions reach provides an upper bound on the number of direct definitions that the reaching definitions analysis can eventually
+  -- resolve for any use of this csname.
+  local num_available_definitions = {}
+  local max_num_correspondences = 0
+  for _, csname_use_list_and_type in ipairs({
+    {function_call_list, FUNCTION_CALL},
+    {variable_use_list, VARIABLE_USE}
+  }) do
+    local csname_use_list, use_statement_type = table.unpack(csname_use_list_and_type)
+    for _, chunk_and_statement_number in ipairs(csname_use_list) do
+      local use_statement = get_statement(states, table.unpack(chunk_and_statement_number))
+      assert(use_statement.type == use_statement_type)
+      assert(use_statement.used_csname.type == TEXT)
+      local used_csname = use_statement.used_csname.payload
+      if num_available_definitions[used_csname] == nil then
+        local csname_list, seen_csnames = {used_csname}, {[used_csname] = true}
+        local csname_number, num_definitions = 1, 0
+        while csname_number <= #csname_list do
+          local csname = csname_list[csname_number]
+          num_definitions = num_definitions + (num_direct_definitions[csname] or 0)
+          for base_csname in pairs(base_csname_index[csname] or {}) do
+            if not seen_csnames[base_csname] then
+              seen_csnames[base_csname] = true
+              table.insert(csname_list, base_csname)
+            end
+          end
+          csname_number = csname_number + 1
+        end
+        num_available_definitions[used_csname] = num_definitions
+      end
+      max_num_correspondences = max_num_correspondences + num_available_definitions[used_csname]
+    end
+  end
+  return max_num_correspondences
+end
+
 -- Draw "dynamic" edges between chunks between all files in a file group. A dynamic edge requires estimation.
 local function draw_group_wide_dynamic_edges(states, _, options)
   -- Draw dynamic edges once between all files in the file group, not just individual files.
@@ -1066,14 +1218,34 @@ local function draw_group_wide_dynamic_edges(states, _, options)
   -- <https://witiko.github.io/Expl3-Linter-11.5/>.
   local previous_function_call_edges, previous_variable_use_edges
   local current_function_call_edges, current_variable_use_edges = {}, {}
+  local edge_confidence_index = {}
   local max_inner_loops = get_option('max_reaching_definition_inner_loops', options)
   local max_outer_loops = get_option('max_reaching_definition_outer_loops', options)
+  local any_inner_analysis_truncated = false
   local num_outer_loops = 0
   states.results.num_inner_loops = {}
-  local max_theoretical_outer_loops = #function_call_list + #variable_use_list
+  -- Each correspondence between a call/use and a direct definition produces a call/use edge and a return edge.
+  --
+  -- Let N be the sum, over all call/use statements, of the numbers of potentially available direct definitions (including those reachable
+  -- through indirect/variant definitions). Assuming the inner reaching definitions analyses converge, the set of correspondences can only
+  -- grow: implicit continuations are retained and adding paths cannot remove may-reaching definitions, even in the presence of
+  -- undefinitions. Resolving indirect definitions and variants preserves this monotonicity.
+  --
+  -- There are at most N iterations that grow the topology. At a topology of size m, confidence widening permits at most 2*m further
+  -- changing iterations (MAYBE -> DEFINITELY -> MAYBE per correspondence). Summing over m=1,...,N gives N + N*(N+1) = N*(N+2) changing
+  -- iterations. The assertion below permits one final iteration to confirm convergence. We use floating-point multiplication for the
+  -- quadratic bound to avoid integer overflow for large groups.
+  local max_num_correspondences = count_potential_correspondences(states, function_call_list, variable_use_list, csname_definition_list)
+  local max_theoretical_outer_loops = max_num_correspondences * (max_num_correspondences + 2.0)
   repeat
     -- Guard against infinite loops.
-    assert(num_outer_loops <= max_theoretical_outer_loops)
+    if not any_inner_analysis_truncated then
+      assert(num_outer_loops <= max_theoretical_outer_loops)
+    elseif max_outer_loops == false and num_outer_loops > max_theoretical_outer_loops then
+      -- After truncating an inner analysis, outer-loop convergence is no longer guaranteed.
+      -- In the absence of a user-specified limit, use the theoretical bound as a practical limit.
+      break
+    end
 
     -- Guard against too many loops, making the processing unbearably slow.
     if max_outer_loops ~= false and num_outer_loops > max_outer_loops then
@@ -1297,6 +1469,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
 
         -- Guard against too many loops, making the processing unbearably slow.
         if max_inner_loops ~= false and num_inner_loops > max_inner_loops then
+          any_inner_analysis_truncated = true
           break
         end
 
@@ -1360,16 +1533,8 @@ local function draw_group_wide_dynamic_edges(states, _, options)
     end
 
     -- Make a copy of the current estimation of the function call and variable use edges.
-    previous_function_call_edges, previous_variable_use_edges = {}, {}
-    for _, previous_and_current_edges in ipairs({
-      {previous_function_call_edges, current_function_call_edges},
-      {previous_variable_use_edges, current_variable_use_edges},
-    }) do
-      local previous_edges, current_edges = table.unpack(previous_and_current_edges)
-      for _, edge in ipairs(current_edges) do
-        table.insert(previous_edges, edge)
-      end
-    end
+    previous_function_call_edges = make_shallow_copy(current_function_call_edges)
+    previous_variable_use_edges = make_shallow_copy(current_variable_use_edges)
 
     -- Update the current estimation of the function call and variable use edges.
     local reaching_definitions = states.results.reaching_definitions[REACHING_DEFINITION]
@@ -1585,6 +1750,14 @@ local function draw_group_wide_dynamic_edges(states, _, options)
       end
     end
 
+    edge_confidence_index = widen_dynamic_edge_confidences(
+      states,
+      edge_confidence_index,
+      #previous_function_call_edges + #previous_variable_use_edges,
+      current_function_call_edges,
+      current_variable_use_edges,
+      any_inner_analysis_truncated
+    )
     num_outer_loops = num_outer_loops + 1
   until not (
     any_edges_changed(previous_function_call_edges, current_function_call_edges)
