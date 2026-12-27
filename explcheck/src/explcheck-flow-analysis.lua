@@ -1831,7 +1831,6 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         definition_statement.subtype == FUNCTION_DEFINITION_DIRECT and
         not definition_statement.is_protected
       then
-        assert(edge.type == FUNCTION_CALL)
         if unprotected_function_definition_lists[definition_file_number] == nil then
           unprotected_function_definition_lists[definition_file_number] = {}
         end
