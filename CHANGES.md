@@ -18,23 +18,22 @@ This version of explcheck has implemented the following new features:
   1. E513 (Conditional function with no return value)
   2. E514 (Comparison code with no return value)
 
-- In the reaching definitions part of the flow analysis, draw `TF_BRANCH`
-  edges from the ends of the replacement texts of user-defined conditional
-  functions to the corresponding `T`- and `F`-branches, pruning edges to
-  branches deemed unreachable by the return-value analysis. (#190, #240)
+- In the reaching definitions part of the flow analysis, draw dynamic
+  `TF_BRANCH` and `TF_BRANCH_RETURN` edges for conditional user-defined
+  function calls. (#190, #240)
 
-  The fixed-point algorithm alternates between reaching definitions and
-  return-value analysis until convergence. Changes to the `TF_BRANCH` edges
-  affect which definitions reach individual function calls and, consequently,
-  the estimated return values, which in turn determine the `TF_BRANCH` edges.
+  Control flow is now routed from the end of the function replacement text
+  through the `T`- and `F`-branches to the statement following the function
+  call. Implicit and unrepresented branches return directly from the
+  replacement text to the caller.
 
-- Consider `T`- and `F`-branches of conditional function calls in the
-  expandability analysis. (#240)
+- Improve the accuracy of confidence estimates in the reaching definitions
+  analysis. (#240)
 
-  In the semantic analysis, the branches of each conditional function call
-  provide alternative sources of expandability support for the enclosing
-  segment. In the flow analysis, these estimates may be further weakened
-  as unreachable branches are pruned, as described above.
+  Previously, different records of a reaching definition originating from
+  the same statement could be treated as distinct reaching definitions,
+  unnecessarily weakening their confidence to `MAYBE` when merging incoming
+  paths in the flow graph.
 
 #### Fixes
 
@@ -94,14 +93,6 @@ This version of explcheck has fixed the following problems:
   shared by multiple paths, introducing cyclic chains of hops. Additionally,
   the indexing of intermediate function and variable definitions has been
   corrected.
-
-- Improve the accuracy of confidence estimates in the reaching definitions
-  analysis. (#240)
-
-  Previously, different records of a reaching definition originating from
-  the same statement could be treated as distinct reaching definitions,
-  unnecessarily weakening their confidence to `MAYBE` when merging incoming
-  paths in the flow graph.
 
 - Ensure convergence of the inner and outer loops of the reaching definitions
   algorithm unless explicitly truncated. (#240)
