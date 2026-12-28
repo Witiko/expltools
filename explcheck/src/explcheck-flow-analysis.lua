@@ -563,50 +563,6 @@ local function draw_group_wide_static_edges(states, _, _)
   end
 end
 
--- Convert an edge into a tuple that can be used to index the edge in a table.
-local function edge_as_tuple(edge)
-  return
-    edge.type,
-    edge.from.chunk,
-    edge.from.statement_number,
-    edge.to.chunk,
-    edge.to.statement_number,
-    edge.confidence
-end
-
--- Check whether two sets of edges are equivalent.
-local function any_edges_changed(first_edges, second_edges)
-  -- Quickly check using set cardinalities.
-  if #first_edges ~= #second_edges then
-    return true
-  end
-
-  -- Index the first edges.
-  local first_index = {}
-  for _, edge in ipairs(first_edges) do
-    local current_table = first_index
-    for _, value in ipairs({edge_as_tuple(edge)}) do
-      if current_table[value] == nil then
-        current_table[value] = {}
-      end
-      current_table = current_table[value]
-    end
-  end
-
-  -- Compare the second edges with the indexed first edges.
-  for _, edge in ipairs(second_edges) do
-    local current_table = first_index
-    for _, value in ipairs({edge_as_tuple(edge)}) do
-      if current_table[value] == nil then
-        return true
-      end
-      current_table = current_table[value]
-    end
-  end
-
-  return false
-end
-
 -- Index an edge in an edge index.
 local function __index_edge(reaching_definition_type, states, edge_index_name, index_key, edge)
   assert(not states[edge.from.chunk.segment.location.file_number].results.stopped_early)
@@ -1040,69 +996,97 @@ local function widen_reaching_definition_confidences(
   return any_definitions_changed
 end
 
--- Widen the confidences of dynamic edges while their topology is unchanged.
+-- Widen the confidences of dynamic edges while their topology is unchanged and determine whether any correspondences changed.
 local function widen_dynamic_edge_confidences(
   states,
   previous_index,
-  num_previous_edges,
+  num_previous_correspondences,
   function_call_edges,
   variable_use_edges,
   any_inner_analysis_truncated
 )
   local current_index = {}
-  local topology_changed = #function_call_edges + #variable_use_edges ~= num_previous_edges
-  local num_preserved_correspondences = 0
+  local num_correspondences, num_preserved_correspondences = 0, 0
   for _, edges_and_edge_types in ipairs({
     {function_call_edges, FUNCTION_CALL, FUNCTION_CALL_RETURN},
     {variable_use_edges, VARIABLE_USE, VARIABLE_USE_RETURN},
   }) do
-    -- Every correspondence between a call/use statement and a direct definition produces a pair of edges.
+    -- Every correspondence between a call/use statement and a direct definition produces a call/use edge followed by one or more
+    -- continuation edges, either returning directly to the caller or routing control through its branches.
     local edges, use_edge_type, return_edge_type = table.unpack(edges_and_edge_types)
-    assert(#edges % 2 == 0)
-    for edge_number = 1, #edges, 2 do
-      local use_edge, return_edge = edges[edge_number], edges[edge_number + 1]
-      assert(use_edge.type == use_edge_type)
-      assert(return_edge.type == return_edge_type)
-      assert(use_edge.confidence == return_edge.confidence)
-      local use_statement = get_statement_from_location(states, use_edge.from)
-      assert(#use_edge.hops > 0)
-      local definition_statement = get_statement_from_location(states, use_edge.hops[1])
-      if current_index[use_statement] == nil then
-        current_index[use_statement] = {}
-      end
-      assert(current_index[use_statement][definition_statement] == nil)
-      current_index[use_statement][definition_statement] = {use_edge = use_edge, return_edge = return_edge}
-      if previous_index[use_statement] == nil or previous_index[use_statement][definition_statement] == nil then
-        topology_changed = true
+    local history
+    for _, edge in ipairs(edges) do
+      if edge.type == use_edge_type then
+        local use_statement = get_statement_from_location(states, edge.from)
+        assert(#edge.hops > 0)
+        local definition_statement = get_statement_from_location(states, edge.hops[1])
+        if current_index[use_statement] == nil then
+          current_index[use_statement] = {}
+        end
+        assert(current_index[use_statement][definition_statement] == nil)
+        history = {use_edge = edge, continuation_edges = {}}
+        current_index[use_statement][definition_statement] = history
+        num_correspondences = num_correspondences + 1
+        if previous_index[use_statement] ~= nil and previous_index[use_statement][definition_statement] ~= nil then
+          num_preserved_correspondences = num_preserved_correspondences + 1
+        end
       else
-        num_preserved_correspondences = num_preserved_correspondences + 1
+        assert(edge.type == return_edge_type or edge.type == TF_BRANCH or edge.type == TF_BRANCH_RETURN)
+        assert(history ~= nil and edge.confidence == history.use_edge.confidence)
+        table.insert(history.continuation_edges, edge)
       end
     end
   end
 
   -- Correspondences can only disappear if an inner reaching definitions analysis has been truncated.
   if not any_inner_analysis_truncated then
-    assert(2 * num_preserved_correspondences == num_previous_edges)
+    assert(num_preserved_correspondences == num_previous_correspondences)
   end
+
+  -- Each correspondence has a fixed collection of edges determined by the call/use and definition statements, independent of reaching
+  -- definitions and confidence estimates. For widening and convergence, track changes to the set of correspondences, rather than compare
+  -- edge endpoints: different correspondences can produce identical branch edges.
+  local topology_changed = num_preserved_correspondences ~= num_previous_correspondences
+    or num_preserved_correspondences ~= num_correspondences
+  local any_correspondences_changed = topology_changed
 
   -- Newly discovered correspondences can strengthen existing confidence estimates. Reset all history when the topology
   -- changes by keeping the freshly estimated confidences, including those of previously weakened correspondences.
-  if not topology_changed then
-    for use_statement, definition_index in pairs(current_index) do
-      for definition_statement, history in pairs(definition_index) do
-        local previous_history = previous_index[use_statement][definition_statement]
+  for use_statement, definition_index in pairs(current_index) do
+    for definition_statement, history in pairs(definition_index) do
+      assert(#history.continuation_edges > 0)
+      local previous_history = previous_index[use_statement] and previous_index[use_statement][definition_statement]
+      if previous_history ~= nil then
+        -- The branch segments are enumerated in their fixed semantic order. Check that the continuation edges of a previously discovered
+        -- correspondence still have the same endpoints and types, regardless of confidence.
+        assert(#history.continuation_edges == #previous_history.continuation_edges)
+        for edge_number, edge in ipairs(history.continuation_edges) do
+          local previous_edge = previous_history.continuation_edges[edge_number]
+          assert(edge.type == previous_edge.type and edge.subtype == previous_edge.subtype and
+            edge.from.chunk == previous_edge.from.chunk and edge.from.statement_number == previous_edge.from.statement_number and
+            edge.to.chunk == previous_edge.to.chunk and edge.to.statement_number == previous_edge.to.statement_number)
+        end
+      end
+      if not topology_changed then
         assert(previous_history ~= nil)
-        -- An initially uncertain confidence can strengthen once, but once weakened from DEFINITELY to MAYBE, keep it
-        -- at MAYBE until the topology changes. Thus, each correspondence can change confidence at most twice.
+        -- An initially uncertain confidence can strengthen once, but once weakened from DEFINITELY to MAYBE, keep it at MAYBE until the
+        -- topology changes. All edges of a correspondence share a confidence estimate, so each correspondence can still change confidence
+        -- at most twice.
         if previous_history.weakened or
             (previous_history.use_edge.confidence == DEFINITELY and history.use_edge.confidence == MAYBE) then
           history.weakened = true
-          history.use_edge.confidence, history.return_edge.confidence = MAYBE, MAYBE
+          history.use_edge.confidence = MAYBE
+          for _, edge in ipairs(history.continuation_edges) do
+            edge.confidence = MAYBE
+          end
+        end
+        if previous_history.use_edge.confidence ~= history.use_edge.confidence then
+          any_correspondences_changed = true
         end
       end
     end
   end
-  return current_index
+  return current_index, num_correspondences, any_correspondences_changed
 end
 
 -- Count the potential correspondences between well-behaved calls/uses and direct definitions, ignoring reaching definitions.
@@ -1255,15 +1239,17 @@ local function draw_group_wide_dynamic_edges(states, _, options)
 
   -- Determine edges from function calls and variable uses to function/variable definitions, as discussed in
   -- <https://witiko.github.io/Expl3-Linter-11.5/>.
-  local previous_function_call_edges, previous_variable_use_edges
   local current_function_call_edges, current_variable_use_edges = {}, {}
-  local edge_confidence_index = {}
+  local edge_confidence_index, num_correspondences = {}, 0
+  local any_correspondences_changed
   local max_inner_loops = get_option('max_reaching_definition_inner_loops', options)
   local max_outer_loops = get_option('max_reaching_definition_outer_loops', options)
   local any_inner_analysis_truncated = false
   local num_outer_loops = 0
   states.results.num_inner_loops = {}
-  -- Each correspondence between a call/use and a direct definition produces a call/use edge and a return edge.
+  -- Each correspondence between a call/use and a direct definition produces a call/use edge and a fixed collection of continuation edges.
+  -- For conditional calls, include both alternatives regardless of the return-value analysis. Static branch edges are retained, so
+  -- discovering a correspondence adds paths to the flow graph without removing any paths.
   --
   -- Let N be the sum, over all call/use statements, of the numbers of potentially available direct definitions (including those reachable
   -- through indirect/variant definitions). The inner reaching definitions analyses converge by confidence widening (see
@@ -1394,7 +1380,8 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                       condition_end_statement_number = condition_end_chunk.statement_range:stop() + 1
                     end
                   end
-                  -- Conditional branches originate either from the call or from the end of its condition.
+                  -- Static conditional branches originate either from the call or from the end of its condition. Dynamic branch edges
+                  -- originate from the end of replacement texts and cannot affect this decision.
                   local branch_from_chunk = condition_end_chunk or chunk
                   local branch_from_statement_number = condition_end_statement_number or statement_number
                   local has_t_branch, has_f_branch = false, false
@@ -1608,10 +1595,6 @@ local function draw_group_wide_dynamic_edges(states, _, options)
       states.results.num_inner_loops[reaching_definition_type] = num_inner_loops
     end
 
-    -- Make a copy of the current estimation of the function call and variable use edges.
-    previous_function_call_edges = make_shallow_copy(current_function_call_edges)
-    previous_variable_use_edges = make_shallow_copy(current_variable_use_edges)
-
     -- Update the current estimation of the function call and variable use edges.
     local reaching_definitions = states.results.reaching_definitions[REACHING_DEFINITION]
     current_function_call_edges, current_variable_use_edges = {}, {}
@@ -1819,26 +1802,72 @@ local function draw_group_wide_dynamic_edges(states, _, options)
             confidence = edge_confidence,
           }
           table.insert(current_edges, use_edge)
-          table.insert(current_edges, return_edge)
+          if csname_definition_statement.is_conditional and csname_use_statement.tf_branch_segments ~= nil then
+            -- Route the return from a conditional function through all its analyzed branches. Do not prune any alternatives or remove the
+            -- static branch edges: the collection of edges for this correspondence must remain independent of other correspondences,
+            -- confidence estimates, and return-value estimates.
+            local represented_subtypes = {}
+            for segment in get_all_tf_branches_for(states, csname_use_statement) do
+              assert(segment.subtype == T_TYPE_ARGUMENTS or segment.subtype == F_TYPE_ARGUMENTS)
+              local subtype = segment.subtype == T_TYPE_ARGUMENTS and T_BRANCH or F_BRANCH
+              if segment.chunks ~= nil and #segment.chunks > 0 then
+                local branch_edge_to_chunk = segment.chunks[1]
+                local branch_edge_to_statement_number = branch_edge_to_chunk.statement_range:start()
+                local branch_edge = {
+                  type = TF_BRANCH,
+                  from = return_edge.from,
+                  to = {
+                    chunk = branch_edge_to_chunk,
+                    statement_number = branch_edge_to_statement_number,
+                  },
+                  confidence = edge_confidence,
+                  subtype = subtype,
+                }
+                local branch_return_edge_from_chunk = segment.chunks[#segment.chunks]
+                local branch_return_edge_from_statement_number = branch_return_edge_from_chunk.statement_range:stop() + 1
+                local branch_return_edge = {
+                  type = TF_BRANCH_RETURN,
+                  from = {
+                    chunk = branch_return_edge_from_chunk,
+                    statement_number = branch_return_edge_from_statement_number,
+                  },
+                  to = return_edge.to,
+                  confidence = edge_confidence,
+                  subtype = subtype,
+                }
+                table.insert(current_edges, branch_edge)
+                table.insert(current_edges, branch_return_edge)
+                represented_subtypes[subtype] = true
+              end
+            end
+            -- Continue directly from the replacement text for implicit or unrepresented branches.
+            for _, subtype in ipairs({T_BRANCH, F_BRANCH}) do
+              if not represented_subtypes[subtype] then
+                local branch_return_edge = make_shallow_copy(return_edge)
+                branch_return_edge.type = TF_BRANCH_RETURN
+                branch_return_edge.subtype = subtype
+                table.insert(current_edges, branch_return_edge)
+              end
+            end
+          else
+            table.insert(current_edges, return_edge)
+          end
           ::next_csname_definition::
         end
         ::next_csname_use::
       end
     end
 
-    edge_confidence_index = widen_dynamic_edge_confidences(
+    edge_confidence_index, num_correspondences, any_correspondences_changed = widen_dynamic_edge_confidences(
       states,
       edge_confidence_index,
-      #previous_function_call_edges + #previous_variable_use_edges,
+      num_correspondences,
       current_function_call_edges,
       current_variable_use_edges,
       any_inner_analysis_truncated
     )
     num_outer_loops = num_outer_loops + 1
-  until not (
-    any_edges_changed(previous_function_call_edges, current_function_call_edges)
-    or any_edges_changed(previous_variable_use_edges, current_variable_use_edges)
-  )
+  until not any_correspondences_changed
   states.results.num_outer_loops = num_outer_loops
 
   -- Record and index the determined edges.
@@ -1880,7 +1909,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
       end
       table.insert(results.edges[DYNAMIC], edge)
 
-      -- Skip further processing for the return edges.
+      -- Skip further processing for continuation edges.
       if edge.type ~= edge_type then
         goto next_edge
       end
@@ -2028,14 +2057,14 @@ end
 
 -- Produce all potentially executable T- and F-branches.
 local function get_reachable_tf_branches(states)
-  -- TODO: For now, static branch edges do not distinguish feasible alternatives from infeasible ones.
+  -- TODO: Both static and dynamic branch edges still represent all alternatives; no return-value-based pruning is done.
   return get_all_tf_branches(states)
 end
 
 -- Produce all potentially executable T- and F-branches of a conditional statement, and indicate whether an implicit
 -- expandable alternative must also be considered.
 local function get_reachable_tf_branches_for(states, statement)
-  -- TODO: For now, static branch edges do not distinguish feasible alternatives from infeasible ones.
+  -- TODO: Both static and dynamic branch edges still represent all alternatives; no return-value-based pruning is done.
   return get_all_tf_branches_for(states, statement)
 end
 
