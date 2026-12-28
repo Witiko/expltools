@@ -1072,6 +1072,7 @@ local function widen_dynamic_edge_confidences(
 
   -- Newly discovered correspondences can strengthen existing confidence estimates. Reset all history when the topology
   -- changes by keeping the freshly estimated confidences, including those of previously weakened correspondences.
+  -- Each correspondence is processed independently, so the order of iteration cannot affect the order of later processing.
   for use_statement, definition_index in pairs(current_index) do
     for definition_statement, history in pairs(definition_index) do
       assert(#history.continuation_edges > 0)
@@ -1112,7 +1113,7 @@ end
 -- Count the potential correspondences between well-behaved calls/uses and direct definitions, ignoring reaching definitions.
 local function count_potential_correspondences(states, function_call_list, variable_use_list, csname_definition_list)
   -- Index direct definitions by their defined csnames and record the potential base csnames of indirect/variant definitions.
-  local num_direct_definitions, base_csname_index = {}, {}
+  local num_direct_definitions, base_csname_lists, base_csname_indexes = {}, {}, {}
   for _, chunk_and_statement_number in ipairs(csname_definition_list) do
     local chunk, statement_number = table.unpack(chunk_and_statement_number)
     local results = states[chunk.segment.location.file_number].results
@@ -1149,10 +1150,13 @@ local function count_potential_correspondences(states, function_call_list, varia
           goto next_statement
         end
         local base_csname = statement.base_csname.payload
-        if base_csname_index[defined_csname] == nil then
-          base_csname_index[defined_csname] = {}
+        if base_csname_lists[defined_csname] == nil then
+          base_csname_lists[defined_csname], base_csname_indexes[defined_csname] = {}, {}
         end
-        base_csname_index[defined_csname][base_csname] = true
+        if base_csname_indexes[defined_csname][base_csname] == nil then
+          base_csname_indexes[defined_csname][base_csname] = true
+          table.insert(base_csname_lists[defined_csname], base_csname)
+        end
       end
       ::next_statement::
     end
@@ -1180,7 +1184,7 @@ local function count_potential_correspondences(states, function_call_list, varia
         while csname_number <= #csname_list do
           local csname = csname_list[csname_number]
           num_definitions = num_definitions + (num_direct_definitions[csname] or 0)
-          for base_csname in pairs(base_csname_index[csname] or {}) do
+          for _, base_csname in ipairs(base_csname_lists[csname] or {}) do
             if not seen_csnames[base_csname] then
               seen_csnames[base_csname] = true
               table.insert(csname_list, base_csname)
@@ -1517,6 +1521,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         -- Sum the product of this bound and the out-degree over all vertices (counting parallel edges as well), and add
         -- the number of initial seeds. We use floating point to avoid integer overflow.
         local max_num_loops = #initial_changed_statements
+        -- Only accumulate a numerical bound here, without scheduling any vertices.
         for _, out_edge_index in ipairs({edge_indexes.explicit_out, edge_indexes.implicit_out}) do
           for chunk, statement_index in pairs(out_edge_index) do
             for statement_number, edges in pairs(statement_index) do
@@ -1897,6 +1902,12 @@ local function draw_group_wide_dynamic_edges(states, _, options)
   until not any_correspondences_changed
   states.results.num_outer_loops = num_outer_loops
 
+  -- Record the branch edges of each conditional call and its potential direct definitions, for the return-value analysis.
+  -- Keep the correspondences in the order in which the dynamic edges are recorded, both overall and for each call.
+  local tf_branch_correspondence_list, tf_branch_correspondence_index = {}, {}
+  states.results.tf_branch_correspondence_list = tf_branch_correspondence_list
+  states.results.tf_branch_correspondence_index = tf_branch_correspondence_index
+
   -- Record and index the determined edges and identify the superseded static edges.
   local edge_indexes = states.results.edge_indexes[REACHING_DEFINITION]
   local pruned_static_edge_index = {}
@@ -1955,6 +1966,22 @@ local function draw_group_wide_dynamic_edges(states, _, options)
       local definition = edge.hops[1]
       local definition_file_number = definition.chunk.segment.location.file_number
       local definition_statement = get_statement_from_location(states, definition)
+
+      -- Record and index the T- and F-branch correspondences.
+      if definition_statement.is_conditional and csname_use_statement.tf_branch_segments ~= nil then
+        local history = edge_confidence_index[csname_use_statement][definition_statement]
+        assert(history.use_edge == edge)
+        local correspondence = {
+          statement = csname_use_statement,
+          definition_statement = definition_statement,
+          edges = history.continuation_edges,
+        }
+        if tf_branch_correspondence_index[csname_use_statement] == nil then
+          tf_branch_correspondence_index[csname_use_statement] = {}
+        end
+        table.insert(tf_branch_correspondence_list, correspondence)
+        table.insert(tf_branch_correspondence_index[csname_use_statement], correspondence)
+      end
 
       -- Index the edges by their originating statements.
       _index_edge(REACHING_DEFINITION, edge_index_name, 'from', edge)
@@ -2104,17 +2131,361 @@ local function get_edge_based_function_calls_for(states, statement)
   end
 end
 
+-- Determine the subtype of the flow graph edges for a branch segment.
+local function get_tf_branch_subtype(segment)
+  assert(segment.type == TF_TYPE_ARGUMENTS)
+  if segment.subtype == T_TYPE_ARGUMENTS then
+    return T_BRANCH
+  else
+    assert(segment.subtype == F_TYPE_ARGUMENTS)
+    return F_BRANCH
+  end
+end
+
+-- Determine the return values of function definitions and segments, using function call edges.
+-- Process return value types independently, sharing a growing dependency graph: a newly established truth value can enable
+-- branches that contribute return values of any type.
+local function determine_return_values(states, _, _)
+  -- Estimate return values once for all files in the file group.
+  if states.results.determined_return_values ~= nil then
+    return
+  end
+  states.results.determined_return_values = true
+
+  assert(states.results.drew_dynamic_edges)
+
+  local return_value_types = {"maybe_returns_true", "maybe_returns_false"}
+
+  local tf_branch_return_value_types = {
+    [T_BRANCH] = "maybe_returns_true",
+    [F_BRANCH] = "maybe_returns_false",
+  }
+
+  -- Determine the return-value type corresponding to a T- or F-branch.
+  local function get_tf_branch_return_value_type(segment)
+    return tf_branch_return_value_types[get_tf_branch_subtype(segment)]
+  end
+
+  local tf_branch_correspondence_list = states.results.tf_branch_correspondence_list
+  local tf_branch_correspondence_index = states.results.tf_branch_correspondence_index
+
+  local function get_function_definitions()
+    return _get_function_definitions(states)
+  end
+
+  local function get_function_definitions_for(statement)
+    return get_edge_based_function_definitions_for(states, statement)
+  end
+
+  local function get_function_calls()
+    return _get_function_calls(false, states)
+  end
+
+  local function get_tf_branches()
+    return get_all_tf_branches(states)
+  end
+
+  -- Preserve both alternatives of conditional calls for which the static branches have not been superseded, including
+  -- calls with separately analyzed boolean expressions. Calls without dynamic branch edges likewise keep both alternatives.
+  local static_tf_branch_statement_index = {}
+  for _, state in ipairs(states) do
+    for _, edge in ipairs(state.results.edges and state.results.edges[STATIC] or {}) do
+      if edge.type == TF_BRANCH_RETURN then
+        local statement = get_statement(states, edge.to.chunk, edge.to.statement_number - 1)
+        static_tf_branch_statement_index[statement] = true
+      end
+    end
+  end
+
+  -- Keep objects and dependencies in discovery order for deterministic scheduling, and index them to avoid duplicates.
+  local object_list, object_index = {}, {}
+  local dependent_lists, dependent_indexes = {}, {}
+  local tf_branch_dependent_lists, tf_branch_dependent_indexes = {}, {}
+
+  -- Record a dependency along which return-value estimates propagate, and indicate whether it is new.
+  local function add_dependency(object, dependent)
+    assert(object_index[object] ~= nil)
+    assert(object_index[dependent] ~= nil)
+    if dependent_lists[object] == nil then
+      dependent_lists[object], dependent_indexes[object] = {}, {}
+    end
+    if dependent_indexes[object][dependent] ~= nil then
+      return false
+    end
+    dependent_indexes[object][dependent] = true
+    table.insert(dependent_lists[object], dependent)
+    return true
+  end
+
+  -- Record a dependency from a branch to its enclosing segment that will be activated when the conditional definition
+  -- acquires a particular return value. Index it by that return value type and definition.
+  local function add_tf_branch_dependency(segment, definition_statement, return_value_type)
+    assert(object_index[segment] and object_index[segment.parent_segment] and object_index[definition_statement])
+    if tf_branch_dependent_lists[return_value_type] == nil then
+      tf_branch_dependent_lists[return_value_type], tf_branch_dependent_indexes[return_value_type] = {}, {}
+    end
+    local segment_lists = tf_branch_dependent_lists[return_value_type]
+    local segment_indexes = tf_branch_dependent_indexes[return_value_type]
+    if segment_lists[definition_statement] == nil then
+      segment_lists[definition_statement], segment_indexes[definition_statement] = {}, {}
+    end
+    if segment_indexes[definition_statement][segment] == nil then
+      segment_indexes[definition_statement][segment] = true
+      table.insert(segment_lists[definition_statement], segment)
+    end
+  end
+
+  -- Record an object whose return-value estimates may be strengthened.
+  local function add_object(object)
+    if object_index[object] then
+      return
+    end
+    for _, return_value_type in ipairs(return_value_types) do
+      assert(object[return_value_type] ~= nil)
+    end
+    object_index[object] = true
+    table.insert(object_list, object)
+    if object.type == REPLACEMENT_TEXT then
+      for _, parent_statement in ipairs(object.parent_statements) do
+        add_dependency(object, parent_statement)
+      end
+    end
+  end
+
+  -- Record all function (variant) definitions.
+  for statement in get_function_definitions() do
+    add_object(statement)
+  end
+
+  -- Record dependencies between function (variant) definitions.
+  for statement in get_function_definitions() do
+    if (
+      statement.type == FUNCTION_VARIANT_DEFINITION or
+      statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
+    ) then
+      -- Propagate estimates from potential base function definitions.
+      local has_base_function_definitions = false
+      for other_statement in get_function_definitions_for(statement) do
+        add_dependency(other_statement, statement)
+        has_base_function_definitions = true
+      end
+      if not has_base_function_definitions then
+        -- If no potential base function definitions are known, conservatively assume all return values are possible.
+        for _, return_value_type in ipairs(return_value_types) do
+          statement[return_value_type] = true
+        end
+      end
+    end
+  end
+
+  -- Initialize the reachable alternatives of every statement with branches. If any static alternatives remain or if no
+  -- dynamic correspondence is known, both truth values are possible; otherwise, start with no reachable alternatives.
+  local reachable_tf_branch_subtypes = {}
+  states.results.reachable_tf_branch_subtypes = reachable_tf_branch_subtypes
+
+  -- Record dependencies from branch segments to their enclosing segments. A dynamic branch contributes a return value only
+  -- if its conditional definition can return the truth value needed to enter that branch. In contrast, a static alternative
+  -- is potentially executable without any such evidence.
+  for segment in get_tf_branches() do
+    assert(segment.parent_segment ~= nil and segment.parent_statements ~= nil)
+    add_object(segment)
+    add_object(segment.parent_segment)
+    local return_value_type = get_tf_branch_return_value_type(segment)
+    for _, statement in ipairs(segment.parent_statements) do
+      local correspondences = tf_branch_correspondence_index[statement]
+      local has_static_alternatives = correspondences == nil or static_tf_branch_statement_index[statement]
+      if reachable_tf_branch_subtypes[statement] == nil then
+        if has_static_alternatives then
+          reachable_tf_branch_subtypes[statement] = {
+            [T_BRANCH] = true,
+            [F_BRANCH] = true,
+          }
+        else
+          reachable_tf_branch_subtypes[statement] = {}
+        end
+      end
+      if has_static_alternatives then
+        add_dependency(segment, segment.parent_segment)
+      else
+        for _, correspondence in ipairs(correspondences) do
+          add_tf_branch_dependency(segment, correspondence.definition_statement, return_value_type)
+        end
+      end
+    end
+  end
+
+  -- Record function calls and their dependencies.
+  for segment, statement in get_function_calls() do
+    add_object(segment)
+
+    -- Propagate estimates from potential function definitions to calling segments.
+    local has_function_definitions = false
+    for other_statement in get_function_definitions_for(statement) do
+      if not other_statement.is_conditional then
+        add_dependency(other_statement, segment)
+      end
+      has_function_definitions = true
+    end
+    if not has_function_definitions and statement.tf_branch_segments == nil then
+      for _, return_value_type in ipairs(return_value_types) do
+        segment[return_value_type] = true
+      end
+    end
+  end
+
+  -- Use an independent worklist for each return value type and a worklist of the types with pending work.
+  local changed_object_lists, changed_return_value_type_list = {}, {}
+
+  -- Enqueue an object whose estimate of the given return value type newly became positive. Create and schedule the
+  -- corresponding worklist if it is not already scheduled or being processed.
+  local function enqueue_changed_object(object, return_value_type)
+    if changed_object_lists[return_value_type] == nil then
+      changed_object_lists[return_value_type] = {}
+      table.insert(changed_return_value_type_list, return_value_type)
+    end
+    table.insert(changed_object_lists[return_value_type], object)
+  end
+
+  -- Enqueue the positive estimates.
+  for _, return_value_type in ipairs(return_value_types) do
+    for _, object in ipairs(object_list) do
+      if object[return_value_type] then
+        enqueue_changed_object(object, return_value_type)
+      end
+    end
+  end
+
+  -- Strengthen a dependent's estimate of a particular return value.
+  local function propagate_return_value(object, dependent, return_value_type)
+    if object[return_value_type] and not dependent[return_value_type] then
+      dependent[return_value_type] = true
+      enqueue_changed_object(dependent, return_value_type)
+    end
+  end
+
+  -- Activate the branch dependencies enabled by a newly discovered truth value. When a dependency is added, immediately
+  -- propagate all existing positive estimates along it, since their worklist entries may already have been processed.
+  local function activate_tf_branch_dependencies(definition_statement, return_value_type)
+    local segment_lists = tf_branch_dependent_lists[return_value_type]
+    if segment_lists == nil then
+      return
+    end
+    for _, segment in ipairs(segment_lists[definition_statement] or {}) do
+      local parent_segment = segment.parent_segment
+      if add_dependency(segment, parent_segment) then
+        for _, other_return_value_type in ipairs(return_value_types) do
+          propagate_return_value(segment, parent_segment, other_return_value_type)
+        end
+      end
+    end
+  end
+
+  -- Process the positive estimates of one return value type, including any branch dependencies newly enabled by them.
+  local function determine_return_values_for_type(return_value_type)
+    local changed_object_list = changed_object_lists[return_value_type]
+    while #changed_object_list > 0 do
+      local object = table.remove(changed_object_list)
+      for _, dependent in ipairs(dependent_lists[object] or {}) do
+        propagate_return_value(object, dependent, return_value_type)
+      end
+      activate_tf_branch_dependencies(object, return_value_type)
+    end
+  end
+
+  -- Resume the independent analyses until no return value type has pending work. Each estimate can only become positive
+  -- once, and each branch dependency can only be activated once. A newly activated dependency is evaluated immediately
+  -- for all return value types and later visited only when an estimate of its prerequisite becomes positive. Thus the
+  -- joint least fixed point is computed in time linear in the number of objects and dependencies for a fixed number of types,
+  -- without rescanning the graph, resetting estimates, or admitting unsupported circular return values.
+  while #changed_return_value_type_list > 0 do
+    local return_value_type = table.remove(changed_return_value_type_list)
+    determine_return_values_for_type(return_value_type)
+    changed_object_lists[return_value_type] = nil
+  end
+
+  -- Having reached the least fixed point, record the reachable alternatives and identify unsupported dynamic branch edges.
+  -- Prune both entry and return edges, including direct returns for implicit or unrepresented branches. Do not remove any
+  -- static alternatives, function call edges, or reaching definitions: the reaching definitions algorithm has already finished.
+  local pruned_dynamic_edge_index = {}
+  for _, correspondence in ipairs(tf_branch_correspondence_list) do
+    local reachable_subtypes = reachable_tf_branch_subtypes[correspondence.statement]
+    assert(reachable_subtypes ~= nil)
+    local definition_statement = correspondence.definition_statement
+    assert(object_index[definition_statement])
+    for _, edge in ipairs(correspondence.edges) do
+      assert(edge.type == TF_BRANCH or edge.type == TF_BRANCH_RETURN)
+      local return_value_type = tf_branch_return_value_types[edge.subtype]
+      assert(return_value_type ~= nil)
+      if definition_statement[return_value_type] then
+        reachable_subtypes[edge.subtype] = true
+      else
+        pruned_dynamic_edge_index[edge] = true
+      end
+    end
+  end
+  states.results.tf_branch_correspondence_list = nil
+  states.results.tf_branch_correspondence_index = nil
+  for _, state in ipairs(states) do
+    local dynamic_edges = state.results.edges and state.results.edges[DYNAMIC]
+    if dynamic_edges ~= nil then
+      local new_dynamic_edges = {}
+      for _, edge in ipairs(dynamic_edges) do
+        if pruned_dynamic_edge_index[edge] == nil then
+          table.insert(new_dynamic_edges, edge)
+        end
+      end
+      state.results.edges[DYNAMIC] = new_dynamic_edges
+    end
+  end
+end
+
 -- Produce all potentially executable T- and F-branches.
 local function get_reachable_tf_branches(states)
-  -- TODO: Both static and dynamic branch edges still represent all alternatives; no return-value-based pruning is done.
-  return get_all_tf_branches(states)
+  assert(states.results.determined_return_values)
+  local reachable_tf_branch_subtypes = states.results.reachable_tf_branch_subtypes
+  local segments = get_all_tf_branches(states)
+  return function()
+    for segment in segments do
+      local subtype = get_tf_branch_subtype(segment)
+      for _, statement in ipairs(segment.parent_statements) do
+        local reachable_subtypes = reachable_tf_branch_subtypes[statement]
+        assert(reachable_subtypes ~= nil)
+        if reachable_subtypes[subtype] then
+          return segment
+        end
+      end
+    end
+  end
 end
 
 -- Produce all potentially executable T- and F-branches of a conditional statement, and indicate whether an implicit
 -- expandable alternative must also be considered.
 local function get_reachable_tf_branches_for(states, statement)
-  -- TODO: Both static and dynamic branch edges still represent all alternatives; no return-value-based pruning is done.
-  return get_all_tf_branches_for(states, statement)
+  assert(states.results.determined_return_values)
+  local branches = get_all_tf_branches_for(states, statement)
+  local reachable_subtypes = states.results.reachable_tf_branch_subtypes[statement]
+  assert(reachable_subtypes ~= nil)
+
+  -- Filter explicit branches by the remaining alternatives and consider an implicit branch only if it can be entered.
+  local segments, represented_subtypes = {}, {}
+  for segment in branches do
+    local subtype = get_tf_branch_subtype(segment)
+    represented_subtypes[subtype] = true
+    if reachable_subtypes[subtype] then
+      table.insert(segments, segment)
+    end
+  end
+  local has_t_branch = reachable_subtypes[T_BRANCH] ~= nil
+  local has_f_branch = reachable_subtypes[F_BRANCH] ~= nil
+  local has_implicit_branch = (
+    has_t_branch and not represented_subtypes[T_BRANCH] or
+    has_f_branch and not represented_subtypes[F_BRANCH]
+  )
+  local segment_number = 0
+  return function()
+    segment_number = segment_number + 1
+    return segments[segment_number]
+  end, has_implicit_branch
 end
 
 -- Determine the expandability of function definitions and segments, using function call edges to determine the correspondence
@@ -2181,136 +2552,6 @@ local function report_expandability_issues(states, file_number, _)
       local context = format_expandability_reason(statement, expandability_type, "not_restricted_expandable_reason", initial_csname)
       issues:add("w512", "defined an unexpandable function as unprotected", byte_range, context)
     end
-  end
-end
-
--- Determine the return values of function definitions and segments, using function call edges, for a specific return
--- value type.
-local function determine_return_values_for_type(states, return_value_type)
-  assert(states.results.drew_dynamic_edges)
-
-  local function get_function_definitions()
-    return _get_function_definitions(states)
-  end
-
-  local function get_function_definitions_for(statement)
-    return get_edge_based_function_definitions_for(states, statement)
-  end
-
-  local function get_function_calls()
-    return _get_function_calls(false, states)
-  end
-
-  local function get_tf_branches()
-    return get_reachable_tf_branches(states)
-  end
-
-  local objects, dependents = {}, {}
-
-  -- Record a dependency along which return-value estimates propagate.
-  local function add_dependency(object, dependent)
-    assert(objects[object] ~= nil)
-    assert(objects[dependent] ~= nil)
-    if dependents[object] == nil then
-      dependents[object] = {}
-    end
-    dependents[object][dependent] = true
-  end
-
-  -- Record an object whose return-value estimates may be strengthened.
-  local function add_object(object)
-    if objects[object] then
-      return
-    end
-    assert(object[return_value_type] ~= nil)
-    objects[object] = true
-    if object.type == REPLACEMENT_TEXT then
-      for _, parent_statement in ipairs(object.parent_statements) do
-        add_dependency(object, parent_statement)
-      end
-    end
-  end
-
-  -- Record all function (variant) definitions.
-  for statement in get_function_definitions() do
-    add_object(statement)
-  end
-
-  -- Record dependencies between function (variant) definitions.
-  for statement in get_function_definitions() do
-    if (
-      statement.type == FUNCTION_VARIANT_DEFINITION or
-      statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
-    ) then
-      -- Propagate estimates from potential base function definitions.
-      local has_base_function_definitions = false
-      for other_statement in get_function_definitions_for(statement) do
-        add_dependency(other_statement, statement)
-        has_base_function_definitions = true
-      end
-      if not has_base_function_definitions then
-        statement[return_value_type] = true
-      end
-    end
-  end
-
-  -- Propagate estimates from potentially executable branches to their enclosing segments.
-  for segment in get_tf_branches() do
-    assert(segment.parent_segment ~= nil)
-    add_object(segment)
-    add_object(segment.parent_segment)
-    add_dependency(segment, segment.parent_segment)
-  end
-
-  -- Record function calls and their dependencies.
-  for segment, statement in get_function_calls() do
-    add_object(segment)
-
-    -- Propagate estimates from potential function definitions to calling segments.
-    local has_function_definitions = false
-    for other_statement in get_function_definitions_for(statement) do
-      if not other_statement.is_conditional then
-        add_dependency(other_statement, segment)
-      end
-      has_function_definitions = true
-    end
-    if not has_function_definitions and statement.tf_branch_segments == nil then
-      segment[return_value_type] = true
-    end
-  end
-
-  local changed_object_list = {}
-
-  -- Enqueue the positive estimates.
-  for object in pairs(objects) do
-    if object[return_value_type] then
-      table.insert(changed_object_list, object)
-    end
-  end
-
-  -- Propagate positive estimates to dependent objects.
-  while #changed_object_list > 0 do
-    local object = table.remove(changed_object_list)
-    for dependent in pairs(dependents[object] or {}) do
-      if not dependent[return_value_type] then
-        dependent[return_value_type] = true
-        table.insert(changed_object_list, dependent)
-      end
-    end
-  end
-end
-
--- Determine the return values of function definitions and segments, using function call edges.
--- Solve separately for each return value type.
-local function determine_return_values(states, _, _)
-  -- Estimate return values once for all files in the file group.
-  if states.results.determined_return_values ~= nil then
-    return
-  end
-  states.results.determined_return_values = true
-
-  for _, return_value_type in ipairs({"maybe_returns_true", "maybe_returns_false"}) do
-    determine_return_values_for_type(states, return_value_type)
   end
 end
 
@@ -2697,9 +2938,9 @@ return {
     draw_file_local_static_edges,
     draw_group_wide_static_edges,
     draw_group_wide_dynamic_edges,
+    determine_return_values,
     determine_expandability,
     report_expandability_issues,
-    determine_return_values,
     report_return_value_issues,
     determine_min_reaching_nesting_depth,
     report_reaching_definition_issues,
