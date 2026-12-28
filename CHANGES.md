@@ -27,6 +27,11 @@ This version of explcheck has implemented the following new features:
   call. Implicit and unrepresented branches return directly from the
   replacement text to the caller.
 
+  After the reaching definitions algorithm finishes, static branch edges
+  superseded by dynamic branch edges are pruned. Delaying the pruning
+  until after the fixed-point iterations preserves the convergence
+  guarantees of the algorithm.
+
 - Improve the accuracy of confidence estimates in the reaching definitions
   analysis. (#240)
 
