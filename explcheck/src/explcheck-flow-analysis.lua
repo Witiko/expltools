@@ -710,6 +710,9 @@ end
 local function get_incoming_reaching_definitions(reaching_definition_type, states, chunk, macro_statement_number)
   local reaching_definitions = states.results.reaching_definitions[reaching_definition_type]
   local incoming_definition_list, incoming_definition_index = {}, {}
+  -- Count the already evaluated incoming edges and the reaching definitions on each of them. Even a predecessor with
+  -- no reaching definitions contributes one fact, since its discovery affects the confidence of the other definitions.
+  local num_incoming_facts = 0
   do
     local original_incoming_definition_list, original_incoming_definition_index = {}, {}
     local original_incoming_definition_edge_confidence_lists = {}
@@ -722,6 +725,7 @@ local function get_incoming_reaching_definitions(reaching_definition_type, state
               reaching_definitions.lists[edge.from.chunk][edge.from.statement_number] ~= nil then
             in_degree = in_degree + 1
             local reaching_definition_list = reaching_definitions.lists[edge.from.chunk][edge.from.statement_number]
+            num_incoming_facts = num_incoming_facts + 1 + #reaching_definition_list
             for _, definition in ipairs(reaching_definition_list) do
               -- Record the different incoming definitions by their originating statements, together with the edge confidences.
               local statement = get_statement_from_location(states, definition)
@@ -771,7 +775,7 @@ local function get_incoming_reaching_definitions(reaching_definition_type, state
       table.insert(incoming_definition_index[updated_definition.csname], #incoming_definition_list)
     end
   end
-  return incoming_definition_list, incoming_definition_index
+  return incoming_definition_list, incoming_definition_index, num_incoming_facts
 end
 
 -- Determine the declarations and definitions from the current statement.
@@ -958,47 +962,82 @@ local function get_outgoing_reaching_definitions(states, incoming_definition_lis
   return updated_definition_list, updated_definition_index, current_reaching_statement_index
 end
 
--- Determine whether the reaching definitions after the current statement have changed.
-local function have_reaching_changed(
+-- Widen the confidences of reaching definitions and determine whether the reaching definitions after the current statement have changed.
+local function widen_reaching_definition_confidences(
   reaching_definition_type,
   states,
   chunk,
   statement_number,
   updated_definition_list,
-  current_reaching_statement_index
+  updated_definition_index,
+  current_reaching_statement_index,
+  num_incoming_facts,
+  confidence_index
 )
   local reaching_definitions = states.results.reaching_definitions[reaching_definition_type]
 
-  -- Determine the previous set of definitions, if any.
-  if reaching_definitions.lists[chunk] == nil then
-    return true
+  -- Determine the confidence widening history after the current statement.
+  if confidence_index[chunk] == nil then
+    confidence_index[chunk] = {}
   end
-  if reaching_definitions.lists[chunk][statement_number] == nil then
+  local history = confidence_index[chunk][statement_number]
+  local incoming_facts_grew
+  if history ~= nil then
+    assert(history.num_incoming_facts <= num_incoming_facts)
+    incoming_facts_grew = history.num_incoming_facts ~= num_incoming_facts
+  else
+    incoming_facts_grew = true
+  end
+  -- The flow graph is fixed during the inner loop. The set of evaluated predecessors and the set of definition
+  -- statements on each incoming edge can only grow: the merge forms their union, and only the intrinsic confidence
+  -- of (un)definition statements determines which definitions are killed. Hence equal incoming fact counts imply
+  -- equal sets of incoming facts. New facts may strengthen existing confidence estimates, so reset the widening
+  -- history of this vertex on growth. Other vertices retain their histories, avoiding having to revisit them.
+  if incoming_facts_grew then
+    history = {num_incoming_facts = num_incoming_facts, weakened_statement_index = {}}
+    confidence_index[chunk][statement_number] = history
+  end
+  assert(history ~= nil)
+
+  -- Determine the previous set of definitions, if any.
+  if reaching_definitions.lists[chunk] == nil or reaching_definitions.lists[chunk][statement_number] == nil then
     return true
   end
   local previous_definition_list = reaching_definitions.lists[chunk][statement_number]
   assert(previous_definition_list ~= nil)
   assert(#previous_definition_list <= #updated_definition_list)
 
-  -- Quickly check for inequality using set cardinalities.
-  if #previous_definition_list ~= #updated_definition_list then
-    return true
-  end
+  -- Check whether the sets of reaching definitions differ in cardinality.
+  local any_definitions_changed = #previous_definition_list ~= #updated_definition_list
+  -- At a fixed flow graph, the gen/kill transfer functions cannot remove previously reaching definitions as their
+  -- incoming sets grow. In particular, if the set of incoming facts has not grown, neither can the outgoing set.
+  assert(incoming_facts_grew or not any_definitions_changed)
 
-  -- Check that the definitions and their confidences are the same.
+  -- Widen the confidences of previously reaching definitions and check whether their confidences have changed.
   for _, previous_definition in ipairs(previous_definition_list) do
     local statement = get_statement_from_location(states, previous_definition)
-    if current_reaching_statement_index[statement] == nil then
-      return true
+    assert(current_reaching_statement_index[statement] ~= nil)
+    local list_number, index_number = table.unpack(current_reaching_statement_index[statement])
+    local updated_definition = updated_definition_list[list_number]
+
+    -- As in the outer loop, allow MAYBE -> DEFINITELY -> MAYBE once, then retain MAYBE until new facts arrive here.
+    if not incoming_facts_grew and (history.weakened_statement_index[statement] or
+        (previous_definition.confidence == DEFINITELY and updated_definition.confidence == MAYBE)) then
+      history.weakened_statement_index[statement] = true
+      if updated_definition.confidence ~= MAYBE then
+        -- Reaching-definition records can be shared by multiple vertices. Never modify a shared record in place.
+        updated_definition = make_shallow_copy(updated_definition)
+        updated_definition.confidence = MAYBE
+        updated_definition_list[list_number] = updated_definition
+        updated_definition_index[updated_definition.csname][index_number] = updated_definition
+      end
     end
-    local updated_definition_list_number, _ = table.unpack(current_reaching_statement_index[statement])
-    local updated_definition = updated_definition_list[updated_definition_list_number]
     if previous_definition.confidence ~= updated_definition.confidence then
-      return true
+      any_definitions_changed = true
     end
   end
 
-  return false
+  return any_definitions_changed
 end
 
 -- Widen the confidences of dynamic edges while their topology is unchanged.
@@ -1168,6 +1207,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
 
   -- Collect a list of well-behaved csname definitions/uses and variable declarations.
   local function_call_list, csname_definition_list, variable_declaration_list, variable_use_list = {}, {}, {}, {}
+  local num_csname_definitions = 0
   for _, state in ipairs(states) do
     -- Skip statements from files in the current file group that haven't reached the flow analysis.
     if states.results.stopped_early then
@@ -1192,11 +1232,10 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                   statement.type == FUNCTION_VARIANT_DEFINITION or
                   statement.type == VARIABLE_DEFINITION then
                 any_well_behaved_csname_definitions = true
-                goto skip_remaining_statements
+                num_csname_definitions = num_csname_definitions + 1
               end
               ::next_statement::
             end
-            ::skip_remaining_statements::
             if any_well_behaved_csname_definitions then
               table.insert(csname_definition_list, {chunk, statement_number})
             end
@@ -1227,14 +1266,15 @@ local function draw_group_wide_dynamic_edges(states, _, options)
   -- Each correspondence between a call/use and a direct definition produces a call/use edge and a return edge.
   --
   -- Let N be the sum, over all call/use statements, of the numbers of potentially available direct definitions (including those reachable
-  -- through indirect/variant definitions). Assuming the inner reaching definitions analyses converge, the set of correspondences can only
-  -- grow: implicit continuations are retained and adding paths cannot remove may-reaching definitions, even in the presence of
-  -- undefinitions. Resolving indirect definitions and variants preserves this monotonicity.
+  -- through indirect/variant definitions). The inner reaching definitions analyses converge by confidence widening (see
+  -- `get_max_theoretical_inner_loops()`) unless explicitly truncated. Without truncation, the set of correspondences can only grow:
+  -- implicit continuations are retained and adding paths cannot remove may-reaching definitions, even in the presence of undefinitions.
+  -- Resolving indirect definitions and variants preserves this monotonicity.
   --
   -- There are at most N iterations that grow the topology. At a topology of size m, confidence widening permits at most 2*m further
-  -- changing iterations (MAYBE -> DEFINITELY -> MAYBE per correspondence). Summing over m=1,...,N gives N + N*(N+1) = N*(N+2) changing
-  -- iterations. The assertion below permits one final iteration to confirm convergence. We use floating-point multiplication for the
-  -- quadratic bound to avoid integer overflow for large groups.
+  -- changing iterations (MAYBE -> DEFINITELY -> MAYBE per correspondence). Summing over m = 1, ..., N gives N + N * (N + 1) = N * (N + 2)
+  -- changing iterations. The assertion below permits one final iteration to confirm convergence. We use floating-point multiplication for
+  -- the quadratic bound to avoid integer overflow for large groups.
   local max_num_correspondences = count_potential_correspondences(states, function_call_list, variable_use_list, csname_definition_list)
   local max_theoretical_outer_loops = max_num_correspondences * (max_num_correspondences + 2.0)
   repeat
@@ -1299,7 +1339,6 @@ local function draw_group_wide_dynamic_edges(states, _, options)
 
       -- Index all implicit incoming and outgoing pseudo-edges as well.
       edge_indexes.implicit_in, edge_indexes.implicit_out = {}, {}
-      local num_interesting_statements, interesting_statement_index = 0, {}
       for _, state in ipairs(states) do
         -- Skip statements from files in the current file group that haven't reached the flow analysis.
         if state.results.stopped_early then
@@ -1328,13 +1367,6 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                 }
                 index_edge('implicit_in', 'to', edge)
                 index_edge('implicit_out', 'from', edge)
-              end
-              if interesting_statement_index[chunk] == nil then
-                interesting_statement_index[chunk] = {}
-              end
-              if interesting_statement_index[chunk][statement_number] == nil then
-                interesting_statement_index[chunk][statement_number] = true
-                num_interesting_statements = num_interesting_statements + 1
               end
               previous_interesting_chunk, previous_interesting_statement_number = chunk, statement_number
               edge_confidence = DEFINITELY
@@ -1393,7 +1425,6 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         end
         ::next_file::
       end
-      interesting_statement_index = nil
 
       -- Initialize a stack of changed statements to all well-behaved function (variant) definitions.
       local changed_statements_list, changed_statements_index = {}, {}
@@ -1448,11 +1479,13 @@ local function draw_group_wide_dynamic_edges(states, _, options)
       end
 
       -- Record the initial changed statements based on the current type of reaching definitions.
-      local initial_changed_statements
+      local initial_changed_statements, num_definitions
       if reaching_definition_type == REACHING_DEFINITION then
         initial_changed_statements = csname_definition_list
+        num_definitions = num_csname_definitions
       elseif reaching_definition_type == REACHING_DECLARATION then
         initial_changed_statements = variable_declaration_list
+        num_definitions = #variable_declaration_list
       else
         error('Unexpected reaching definition type "' .. reaching_definition_type .. '"')
       end
@@ -1461,11 +1494,45 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         add_changed_statement(chunk, statement_number)
       end
 
+      -- Bound the number of worklist pops in a fixed flow graph.
+      local function get_max_theoretical_inner_loops()
+        -- Let D be the number of well-behaved definition or declaration statements for the current type of reaching definitions.
+        --
+        -- A vertex v with in-degree i can receive at most i * (D + 1) incoming facts: one per evaluated incoming edge plus
+        -- at most D definitions per edge. Each fact can be discovered only once. The initial evaluation and each growth
+        -- of incoming facts can change the outgoing set or reset its confidence history at most once.
+        --
+        -- Between such growth events, the outgoing set is fixed, and each of its at most D definitions can change
+        -- confidence at most twice. Thus v can change at most (1 + i * (D + 1)) * (1 + 2 * D) times.
+        --
+        -- Each change can enqueue at most as many vertices as there are outgoing edges from v. Every worklist pop must
+        -- correspond to an initial seed or a subsequent enqueue, including pops that leave the vertex unchanged.
+        -- Sum the product of this bound and the out-degree over all vertices (counting parallel edges as well), and add
+        -- the number of initial seeds. We use floating point to avoid integer overflow.
+        local max_num_loops = #initial_changed_statements
+        for _, out_edge_index in ipairs({edge_indexes.explicit_out, edge_indexes.implicit_out}) do
+          for chunk, statement_index in pairs(out_edge_index) do
+            for statement_number, edges in pairs(statement_index) do
+              local in_degree = 0
+              for _, in_edge_index in ipairs({edge_indexes.explicit_in, edge_indexes.implicit_in}) do
+                if in_edge_index[chunk] ~= nil and in_edge_index[chunk][statement_number] ~= nil then
+                  in_degree = in_degree + #in_edge_index[chunk][statement_number]
+                end
+              end
+              local max_num_changes = (1 + in_degree * (num_definitions + 1.0)) * (1 + 2.0 * num_definitions)
+              max_num_loops = max_num_loops + #edges * max_num_changes
+            end
+          end
+        end
+        return max_num_loops
+      end
+
       -- Iterate over the changed statements until convergence.
-      local num_inner_loops, max_theoretical_inner_loops = 0, num_interesting_statements * num_interesting_statements
+      local num_inner_loops, confidence_index = 0, {}
+      local max_theoretical_inner_loops = get_max_theoretical_inner_loops()
       while #changed_statements_list > 0 do
         -- Guard against infinite loops.
-        assert(num_inner_loops <= max_theoretical_inner_loops)
+        assert(num_inner_loops < max_theoretical_inner_loops)
 
         -- Guard against too many loops, making the processing unbearably slow.
         if max_inner_loops ~= false and num_inner_loops > max_inner_loops then
@@ -1477,7 +1544,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         local chunk, statement_number = pop_changed_statement()
 
         -- Determine the reaching definitions from before the current statement.
-        local incoming_definition_list, incoming_definition_index
+        local incoming_definition_list, incoming_definition_index, num_incoming_facts
           = get_incoming_reaching_definitions(reaching_definition_type, states, chunk, statement_number)
 
         -- Determine the definitions and undefinitions from the current statement.
@@ -1501,8 +1568,17 @@ local function draw_group_wide_dynamic_edges(states, _, options)
             )
 
         -- Update the stack of changed statements.
-        if have_reaching_changed(
-            reaching_definition_type, states, chunk, statement_number, updated_definition_list, current_reaching_statement_index) then
+        if widen_reaching_definition_confidences(
+          reaching_definition_type,
+          states,
+          chunk,
+          statement_number,
+          updated_definition_list,
+          updated_definition_index,
+          current_reaching_statement_index,
+          num_incoming_facts,
+          confidence_index
+        ) then
           -- Insert the successive statements into the stack of changed statements.
           for _, out_edge_index in ipairs({edge_indexes.explicit_out, edge_indexes.implicit_out}) do
             if out_edge_index[chunk] ~= nil and out_edge_index[chunk][statement_number] ~= nil then
