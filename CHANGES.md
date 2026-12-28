@@ -32,6 +32,22 @@ This version of explcheck has implemented the following new features:
   until after the fixed-point iterations preserves the convergence
   guarantees of the algorithm.
 
+- Consider `T`- and `F`-branches of conditional function calls in the
+  expandability and return-value analyses. (#240)
+
+  In the semantic analysis, the branches of each conditional function call
+  provide alternative sources of expandability support for the enclosing
+  segment. Return values are not propagated from branches at this stage,
+  since their reachability is not yet known.
+
+  In the flow analysis, only potentially reachable branches provide
+  expandability support and propagate possible return values to the
+  enclosing segment, taking into account the pruning described above.
+
+  After the return-value analysis finishes, dynamic branch edges for
+  unreachable branches are pruned, including return edges for implicit
+  branches.
+
 - Improve the accuracy of confidence estimates in the reaching definitions
   analysis. (#240)
 
