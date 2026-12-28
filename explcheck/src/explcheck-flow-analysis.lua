@@ -339,6 +339,8 @@ local function draw_file_local_static_edges(states, file_number, _)
   results.edges = {}
   assert(results.edges[STATIC] == nil)
   results.edges[STATIC] = {}
+  assert(results.static_tf_branch_edge_index == nil)
+  results.static_tf_branch_edge_index = {}
 
   -- Record edges from skipping ahead to the following chunk in a code segment.
   for _, segment in ipairs(results.segments or {}) do
@@ -502,6 +504,18 @@ local function draw_file_local_static_edges(states, file_number, _)
             -- The following attributes are specific to the type.
             table.insert(results.edges[STATIC], branch_edge)
             table.insert(results.edges[STATIC], return_edge)
+            -- Index branches that bypass the replacement text, so that `draw_dynamic_edges()` can supersede them.
+            -- Leave branches routed through a separately analyzed boolean expression intact.
+            if condition_segment == nil then
+              if results.static_tf_branch_edge_index[from_statement] == nil then
+                results.static_tf_branch_edge_index[from_statement] = {}
+              end
+              assert(results.static_tf_branch_edge_index[from_statement][to_segment] == nil)
+              results.static_tf_branch_edge_index[from_statement][to_segment] = {
+                branch_edge = branch_edge,
+                return_edge = return_edge,
+              }
+            end
           end
         end
         ::next_statement::
@@ -950,7 +964,10 @@ local function widen_reaching_definition_confidences(
   -- equal sets of incoming facts. New facts may strengthen existing confidence estimates, so reset the widening
   -- history of this vertex on growth. Other vertices retain their histories, avoiding having to revisit them.
   if incoming_facts_grew then
-    history = {num_incoming_facts = num_incoming_facts, weakened_statement_index = {}}
+    history = {
+      num_incoming_facts = num_incoming_facts,
+      weakened_statement_index = {},
+    }
     confidence_index[chunk][statement_number] = history
   end
   assert(history ~= nil)
@@ -1024,7 +1041,10 @@ local function widen_dynamic_edge_confidences(
           current_index[use_statement] = {}
         end
         assert(current_index[use_statement][definition_statement] == nil)
-        history = {use_edge = edge, continuation_edges = {}}
+        history = {
+          use_edge = edge,
+          continuation_edges = {},
+        }
         current_index[use_statement][definition_statement] = history
         num_correspondences = num_correspondences + 1
         if previous_index[use_statement] ~= nil and previous_index[use_statement][definition_statement] ~= nil then
@@ -1807,10 +1827,13 @@ local function draw_group_wide_dynamic_edges(states, _, options)
             -- static branch edges: the collection of edges for this correspondence must remain independent of other correspondences,
             -- confidence estimates, and return-value estimates.
             local represented_subtypes = {}
+            local csname_use_results = states[csname_use_chunk.segment.location.file_number].results
+            local static_tf_branch_edge_index = csname_use_results.static_tf_branch_edge_index[csname_use_statement]
             for segment in get_all_tf_branches_for(states, csname_use_statement) do
               assert(segment.subtype == T_TYPE_ARGUMENTS or segment.subtype == F_TYPE_ARGUMENTS)
               local subtype = segment.subtype == T_TYPE_ARGUMENTS and T_BRANCH or F_BRANCH
               if segment.chunks ~= nil and #segment.chunks > 0 then
+                local static_tf_branch_edges = static_tf_branch_edge_index and static_tf_branch_edge_index[segment]
                 local branch_edge_to_chunk = segment.chunks[1]
                 local branch_edge_to_statement_number = branch_edge_to_chunk.statement_range:start()
                 local branch_edge = {
@@ -1822,6 +1845,8 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                   },
                   confidence = edge_confidence,
                   subtype = subtype,
+                  -- Temporary reference to the superseded static edge, removed when recording the dynamic edge after the outer loop.
+                  _static_edge = static_tf_branch_edges and static_tf_branch_edges.branch_edge,
                 }
                 local branch_return_edge_from_chunk = segment.chunks[#segment.chunks]
                 local branch_return_edge_from_statement_number = branch_return_edge_from_chunk.statement_range:stop() + 1
@@ -1834,6 +1859,8 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                   to = return_edge.to,
                   confidence = edge_confidence,
                   subtype = subtype,
+                  -- Temporary reference to the superseded static edge, removed when recording the dynamic edge after the outer loop.
+                  _static_edge = static_tf_branch_edges and static_tf_branch_edges.return_edge,
                 }
                 table.insert(current_edges, branch_edge)
                 table.insert(current_edges, branch_return_edge)
@@ -1870,8 +1897,9 @@ local function draw_group_wide_dynamic_edges(states, _, options)
   until not any_correspondences_changed
   states.results.num_outer_loops = num_outer_loops
 
-  -- Record and index the determined edges.
+  -- Record and index the determined edges and identify the superseded static edges.
   local edge_indexes = states.results.edge_indexes[REACHING_DEFINITION]
+  local pruned_static_edge_index = {}
 
   states.results.csname_use = {}
 
@@ -1900,6 +1928,12 @@ local function draw_group_wide_dynamic_edges(states, _, options)
     local hop_list, next_hop_index, seen_hops = hop_lists[edge_type], next_hop_indexes[edge_type], {}
 
     for _, edge in ipairs(current_edges) do
+
+      -- Mark superseded static edges for pruning.
+      if edge._static_edge ~= nil then
+        pruned_static_edge_index[edge._static_edge] = true
+        edge._static_edge = nil
+      end
 
       -- Record the edges.
       local results = states[edge.from.chunk.segment.location.file_number].results
@@ -1964,6 +1998,21 @@ local function draw_group_wide_dynamic_edges(states, _, options)
       table.insert(next_hop_index[csname_use_statement], previous_definition)
 
       ::next_edge::
+    end
+  end
+
+  -- Remove the superseded edges from the flow graph, but retain the reaching definitions and their edge indexes as an
+  -- overapproximation computed on the unpruned graph, including for diagnostics that reconstruct incoming reaching definitions.
+  for _, state in ipairs(states) do
+    local static_edges = state.results.edges and state.results.edges[STATIC]
+    if static_edges ~= nil then
+      local new_static_edges = {}
+      for _, edge in ipairs(static_edges) do
+        if pruned_static_edge_index[edge] == nil then
+          table.insert(new_static_edges, edge)
+        end
+      end
+      state.results.edges[STATIC] = new_static_edges
     end
   end
 end
