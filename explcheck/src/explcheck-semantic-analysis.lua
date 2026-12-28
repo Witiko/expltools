@@ -29,6 +29,7 @@ local MAYBE_EMPTY = range_flags.MAYBE_EMPTY
 
 local expandability_reason_types = syntactic_analysis.expandability_reason_types
 local expansion_context_types = syntactic_analysis.expansion_context_types
+local return_value_types = syntactic_analysis.return_value_types
 local call_types = syntactic_analysis.call_types
 local csname_origins = syntactic_analysis.csname_origins
 local segment_types = syntactic_analysis.segment_types
@@ -46,6 +47,7 @@ local OTHER_TOKENS = call_types.OTHER_TOKENS
 local STANDALONE_VARIABLE = call_types.STANDALONE_VARIABLE
 
 local BOOLEAN_EXPRESSION = segment_types.BOOLEAN_EXPRESSION
+local COMPARISON_CODE = segment_types.COMPARISON_CODE
 local TF_TYPE_ARGUMENTS = segment_types.TF_TYPE_ARGUMENTS
 
 local T_TYPE_ARGUMENTS = segment_subtypes.TF_TYPE_ARGUMENTS.T_TYPE_ARGUMENTS
@@ -69,6 +71,7 @@ local STATEMENT = new_expandability_reason_types.STATEMENT
 local SEGMENT = new_expandability_reason_types.SEGMENT
 
 assert(BOOLEAN_EXPRESSION == expansion_context_types.BOOLEAN_EXPRESSION)
+assert(COMPARISON_CODE == expansion_context_types.COMPARISON_CODE)
 
 local lpeg = require("lpeg")
 
@@ -83,6 +86,7 @@ local statement_types = {
   MESSAGE_DEFINITION = "message definition",
   MESSAGE_USE = "message use",
   CONDITIONAL_FUNCTION_RETURN = "conditional function return",
+  SORT_RETURN = "sort return",
   OTHER_STATEMENT = "other statement",
   OTHER_TOKENS = OTHER_TOKENS,
 }
@@ -100,6 +104,7 @@ local MESSAGE_DEFINITION = statement_types.MESSAGE_DEFINITION
 local MESSAGE_USE = statement_types.MESSAGE_USE
 
 local CONDITIONAL_FUNCTION_RETURN = statement_types.CONDITIONAL_FUNCTION_RETURN
+local SORT_RETURN = statement_types.SORT_RETURN
 
 local OTHER_STATEMENT = statement_types.OTHER_STATEMENT
 assert(OTHER_TOKENS == statement_types.OTHER_TOKENS)
@@ -117,6 +122,10 @@ local statement_subtypes = {
     TRUE = "true " .. CONDITIONAL_FUNCTION_RETURN,
     FALSE = "false " .. CONDITIONAL_FUNCTION_RETURN,
   },
+  SORT_RETURN = {
+    SAME = "same " .. SORT_RETURN,
+    SWAPPED = "swapped " .. SORT_RETURN,
+  },
   OTHER_TOKENS = {
     SIMPLE = "block of other simple tokens",
     COMPLEX = "block of other complex tokens",
@@ -131,6 +140,9 @@ local VARIABLE_DEFINITION_INDIRECT = statement_subtypes.VARIABLE_DEFINITION.INDI
 
 local CONDITIONAL_FUNCTION_RETURN_TRUE = statement_subtypes.CONDITIONAL_FUNCTION_RETURN.TRUE
 local CONDITIONAL_FUNCTION_RETURN_FALSE = statement_subtypes.CONDITIONAL_FUNCTION_RETURN.FALSE
+
+local SORT_RETURN_SAME = statement_subtypes.SORT_RETURN.SAME
+local SORT_RETURN_SWAPPED = statement_subtypes.SORT_RETURN.SWAPPED
 
 local OTHER_TOKENS_SIMPLE = statement_subtypes.OTHER_TOKENS.SIMPLE
 local OTHER_TOKENS_COMPLEX = statement_subtypes.OTHER_TOKENS.COMPLEX
@@ -765,6 +777,7 @@ local function collect_statements(states, file_number, options)
         local message_use
 
         local conditional_function_return
+        local sort_return
 
         -- Process a function variant definition.
         function_variant_definition = lpeg.match(parsers.expl3_function_variant_definition_csname, call.csname)
@@ -849,9 +862,11 @@ local function collect_statements(states, file_number, options)
               maybe_multiply_defined = false,  -- later filled in by `determine_maybe_multiply_defined_functions()`
               expandability = expandability,  -- later weakened by `determine_expandability()`
               call_file_numbers = nil,  -- later filled in by `determine_function_calls_for_definitions()`
-              maybe_returns_true = false,  -- later strengthened by `strengthen_maybe_return_estimates()`
-              maybe_returns_false = false,  -- and the flow analysis
             }
+            -- Initialize the return-value estimates, later strengthened by `strengthen_return_value_estimates()` and the flow analysis.
+            for _, return_value_type in ipairs(return_value_types) do
+              statement[return_value_type] = false
+            end
             table.insert(statements, statement)
           end
           goto continue
@@ -967,6 +982,7 @@ local function collect_statements(states, file_number, options)
                 transformed_tokens = {
                   tokens = doubly_transformed_tokens,
                   token_range = replacement_text_argument.token_range,
+                  outer_token_range = replacement_text_argument.outer_token_range or replacement_text_argument.token_range,
                   map_back = map_back,
                   map_forward = map_forward,
                 },
@@ -1056,14 +1072,16 @@ local function collect_statements(states, file_number, options)
                 maybe_multiply_defined = false,  -- later filled in by `determine_maybe_multiply_defined_functions()`
                 expandability = expandability,  -- later weakened by `determine_expandability()`
                 call_segments = nil,  -- later filled in by `determine_function_calls_for_definitions()`
-                maybe_returns_true = false,  -- later strengthened by `strengthen_maybe_return_estimates()`
-                maybe_returns_false = false,  -- and the flow analysis
                 -- The following attributes are specific to the subtype.
                 is_conditional = is_conditional,
                 is_protected = is_protected,
                 is_nopar = is_nopar,
                 replacement_text_argument = replacement_text_argument,
               }
+              -- Initialize the return-value estimates, later strengthened by `strengthen_return_value_estimates()` and the flow analysis.
+              for _, return_value_type in ipairs(return_value_types) do
+                statement[return_value_type] = false
+              end
               if nested_segment ~= nil then
                 if nested_segment.parent_statements == nil then
                   nested_segment.parent_statements = {}
@@ -1165,12 +1183,14 @@ local function collect_statements(states, file_number, options)
                 maybe_multiply_defined = false,  -- later filled in by `determine_maybe_multiply_defined_functions()`
                 expandability = expandability,  -- later weakened by `determine_expandability()`
                 call_segments = nil,  -- later filled in by `determine_function_calls_for_definitions()`
-                maybe_returns_true = false,  -- later strengthened by `strengthen_maybe_return_estimates()`
-                maybe_returns_false = false,  -- and the flow analysis
                 -- The following attributes are specific to the subtype.
                 base_csname = effective_base_csname,
                 is_conditional = is_conditional,
               }
+              -- Initialize the return-value estimates, later strengthened by `strengthen_return_value_estimates()` and the flow analysis.
+              for _, return_value_type in ipairs(return_value_types) do
+                statement[return_value_type] = false
+              end
               table.insert(statements, statement)
             end
           end
@@ -1551,6 +1571,33 @@ local function collect_statements(states, file_number, options)
           goto continue
         end
 
+        -- Process a sort return.
+        sort_return = lpeg.match(parsers.expl3_sort_return_csname, call.csname)
+        if sort_return ~= nil then
+          -- determine the subtype
+          local subtype
+          if sort_return == "same" then
+            subtype = SORT_RETURN_SAME
+            segment.maybe_returns_same = true
+          elseif sort_return == "swapped" then
+            subtype = SORT_RETURN_SWAPPED
+            segment.maybe_returns_swapped = true
+          else
+            error(string.format('Unexpected sort return subtype "%s"', sort_return))
+          end
+          assert(subtype ~= nil)
+
+          local statement = {
+            type = SORT_RETURN,
+            call_range = call_range,
+            confidence = DEFINITELY,
+            -- The following attributes are specific to the type.
+            subtype = subtype,
+          }
+          table.insert(statements, statement)
+          goto continue
+        end
+
         ::other_statement::
         local statement = {
           type = OTHER_STATEMENT,
@@ -1561,7 +1608,9 @@ local function collect_statements(states, file_number, options)
       elseif call.type == OTHER_TOKENS then  -- other tokens
         local statement_subtype, confidence = classify_tokens(tokens, call.token_range)
         if statement_subtype == OTHER_TOKENS_COMPLEX then
-          segment.maybe_returns_true, segment.maybe_returns_false = true, true
+          for _, return_value_type in ipairs(return_value_types) do
+            segment[return_value_type] = true
+          end
         end
         local statement = {
           type = OTHER_TOKENS,
@@ -2302,8 +2351,8 @@ local function analyze_group_wide_statements(states, _, options)
               process_argument_tokens(argument)
             end
           end
-        -- Process a conditional function return.
-        elseif statement.type == CONDITIONAL_FUNCTION_RETURN then
+        -- Process a conditional function or sort return.
+        elseif statement.type == CONDITIONAL_FUNCTION_RETURN or statement.type == SORT_RETURN then
         -- Process a block of unrecognized tokens.
         elseif statement.type == OTHER_TOKENS then
           -- Record control sequence name usage by scanning all control sequence tokens.
@@ -3548,11 +3597,14 @@ local function strengthen_return_value_estimates(states, file_number, _)
   -- recognized at that point.
   for _, statement in ipairs(results.statement_analysis.statement_lists.DIRECT_FUNCTION_DEFINITION) do
     if statement.replacement_text_argument.segment_number == nil then
-      statement.maybe_returns_true, statement.maybe_returns_false = true, true
+      for _, return_value_type in ipairs(return_value_types) do
+        statement[return_value_type] = true
+      end
     else
       local nested_segment = results.segments[statement.replacement_text_argument.segment_number]
-      statement.maybe_returns_true = statement.maybe_returns_true or nested_segment.maybe_returns_true
-      statement.maybe_returns_false = statement.maybe_returns_false or nested_segment.maybe_returns_false
+      for _, return_value_type in ipairs(return_value_types) do
+        statement[return_value_type] = statement[return_value_type] or nested_segment[return_value_type]
+      end
     end
   end
 
@@ -3561,11 +3613,15 @@ local function strengthen_return_value_estimates(states, file_number, _)
     if statement.type ~= FUNCTION_CALL and statement.tf_branch_segments == nil then
       assert(statement.type == OTHER_STATEMENT)
       local segment = results.statement_analysis.segment_lists.OTHER_STATEMENT[statement_number]
-      segment.maybe_returns_true, segment.maybe_returns_false = true, true
+      for _, return_value_type in ipairs(return_value_types) do
+        segment[return_value_type] = true
+      end
       -- For replacement text segments, also update the estimate for the parent function definition statement(s).
       if segment.type == REPLACEMENT_TEXT then
         for _, parent_statement in ipairs(segment.parent_statements or {}) do
-          parent_statement.maybe_returns_true, parent_statement.maybe_returns_false = true, true
+          for _, return_value_type in ipairs(return_value_types) do
+            parent_statement[return_value_type] = true
+          end
         end
       end
     end

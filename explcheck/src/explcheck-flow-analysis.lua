@@ -13,6 +13,7 @@ local format_csname = lexical_analysis.format_csname
 local get_token_range_to_byte_range = lexical_analysis.get_token_range_to_byte_range
 
 local expansion_context_types = syntactic_analysis.expansion_context_types
+local return_value_types = syntactic_analysis.return_value_types
 local segment_subtypes = syntactic_analysis.segment_subtypes
 local get_call_range_to_token_range = syntactic_analysis.get_call_range_to_token_range
 
@@ -27,6 +28,7 @@ local statement_types = semantic_analysis.statement_types
 local statement_subtypes = semantic_analysis.statement_subtypes
 
 local BOOLEAN_EXPRESSION = syntactic_analysis.segment_types.BOOLEAN_EXPRESSION
+local COMPARISON_CODE = syntactic_analysis.segment_types.COMPARISON_CODE
 local PART = syntactic_analysis.segment_types.PART
 local TF_TYPE_ARGUMENTS = syntactic_analysis.segment_types.TF_TYPE_ARGUMENTS
 local REPLACEMENT_TEXT = semantic_analysis.segment_types.REPLACEMENT_TEXT
@@ -83,9 +85,12 @@ local STATIC = edge_categories.STATIC
 local DYNAMIC = edge_categories.DYNAMIC
 
 local TF_BRANCH = "T- or F-branch of conditional function"
+local COMPARISON = "sorting comparison"
 
 local edge_types = {
   CONDITION = "function condition",
+  COMPARISON = COMPARISON,
+  COMPARISON_RETURN = string.format("return from %s", COMPARISON),
   NEXT_CHUNK = "pair of successive chunks",
   NEXT_INTERESTING_STATEMENT = "pair of successive interesting statements",  -- Only used internally in `draw_dynamic_edges()`.
   NEXT_FILE = "potential insertion of another file from the current file group",
@@ -98,6 +103,8 @@ local edge_types = {
 }
 
 local CONDITION = edge_types.CONDITION
+assert(COMPARISON == edge_types.COMPARISON)
+local COMPARISON_RETURN = edge_types.COMPARISON_RETURN
 local NEXT_CHUNK = edge_types.NEXT_CHUNK
 local NEXT_INTERESTING_STATEMENT = edge_types.NEXT_INTERESTING_STATEMENT
 local NEXT_FILE = edge_types.NEXT_FILE
@@ -403,7 +410,8 @@ local function draw_file_local_static_edges(states, file_number, _)
     end
   end
 
-  -- Record edges from conditional functions to their conditions, as well as their branches and back.
+  -- Record edges from conditional functions to their conditions and branches and back, and from sorting functions to their
+  -- comparison code and back.
   for _, from_segment in ipairs(results.segments or {}) do
     for _, from_chunk in ipairs(from_segment.chunks or {}) do
       for from_statement_number, from_statement in from_chunk.statement_range:enumerate(from_segment.macro_statements) do
@@ -413,19 +421,56 @@ local function draw_file_local_static_edges(states, file_number, _)
           goto next_statement
         end
         for _, call in from_statement.call_range:enumerate(from_segment.calls) do
-          -- For every call, collect all boolean expression and branch segments from the arguments of the call.
-          local boolean_expression_segments, tf_branch_segments = {}, {}
+          -- For every call, collect all boolean expression, comparison code, and branch segments from its arguments.
+          local boolean_expression_segments, comparison_code_segments, tf_branch_segments = {}, {}, {}
           for _, argument in ipairs(call.arguments or {}) do
             if argument.segment_number ~= nil then
               local to_segment = results.segments[argument.segment_number]
               if #to_segment.chunks > 0 then
                 if to_segment.type == BOOLEAN_EXPRESSION then
                   table.insert(boolean_expression_segments, to_segment)
+                elseif to_segment.type == COMPARISON_CODE then
+                  table.insert(comparison_code_segments, to_segment)
                 elseif to_segment.type == TF_TYPE_ARGUMENTS then
                   table.insert(tf_branch_segments, to_segment)
                 end
               end
             end
+          end
+          -- A sorting function may invoke its comparison code zero or more times. Enter the comparison code from the
+          -- sorting statement and return to the same statement so that (un)definitions in one comparison can reach subsequent
+          -- comparisons and the statements following the sort. The implicit continuation also permits zero comparisons.
+          for _, comparison_segment in ipairs(comparison_code_segments) do
+            local comparison_edge_to_chunk = comparison_segment.chunks[1]
+            local comparison_edge_to_statement_number = comparison_edge_to_chunk.statement_range:start()
+            local comparison_edge = {
+              type = COMPARISON,
+              from = {
+                chunk = from_chunk,
+                statement_number = from_statement_number,
+              },
+              to = {
+                chunk = comparison_edge_to_chunk,
+                statement_number = comparison_edge_to_statement_number,
+              },
+              confidence = MAYBE,
+            }
+            local comparison_return_edge_from_chunk = comparison_segment.chunks[#comparison_segment.chunks]
+            local comparison_return_edge_from_statement_number = comparison_return_edge_from_chunk.statement_range:stop() + 1
+            local comparison_return_edge = {
+              type = COMPARISON_RETURN,
+              from = {
+                chunk = comparison_return_edge_from_chunk,
+                statement_number = comparison_return_edge_from_statement_number,
+              },
+              to = {
+                chunk = from_chunk,
+                statement_number = from_statement_number,
+              },
+              confidence = DEFINITELY,
+            }
+            table.insert(results.edges[STATIC], comparison_edge)
+            table.insert(results.edges[STATIC], comparison_return_edge)
           end
           -- If we've found a single boolean expression and at least one branch, consider the boolean expression to be the
           -- condition of a conditional function and record an edge from the call's statement into the boolean expression segment.
@@ -2154,8 +2199,6 @@ local function determine_return_values(states, _, _)
 
   assert(states.results.drew_dynamic_edges)
 
-  local return_value_types = {"maybe_returns_true", "maybe_returns_false"}
-
   local tf_branch_return_value_types = {
     [T_BRANCH] = "maybe_returns_true",
     [F_BRANCH] = "maybe_returns_false",
@@ -2576,6 +2619,19 @@ local function report_return_value_issues(states, file_number, _)
       local byte_range = token_range_to_byte_range(token_range)
       local context = format_csname(statement.defined_csname.transcript)
       issues:add("e513", "conditional function with no return value", byte_range, context)
+    end
+  end
+
+  -- Report comparison code that cannot return either sorting result.
+  for _, segment in ipairs(results.segment_type_index[COMPARISON_CODE] or {}) do
+    if not segment.maybe_returns_same and not segment.maybe_returns_swapped then
+      local part_number = segment.location.part_number
+      local tokens = results.tokens[part_number]
+      local token_range_to_byte_range = get_token_range_to_byte_range(tokens, #content)
+
+      local token_range = segment.transformed_tokens.outer_token_range
+      local byte_range = token_range_to_byte_range(token_range)
+      issues:add("e514", "comparison code with no return value", byte_range)
     end
   end
 end

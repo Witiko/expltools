@@ -60,11 +60,13 @@ local CSNAME = expandability_reason_types.CSNAME
 
 local segment_types = {
   BOOLEAN_EXPRESSION = "boolean expression",
+  COMPARISON_CODE = "comparison code",
   PART = "expl3 part",
   TF_TYPE_ARGUMENTS = "T- or F-type argument",
 }
 
 local BOOLEAN_EXPRESSION = segment_types.BOOLEAN_EXPRESSION
+local COMPARISON_CODE = segment_types.COMPARISON_CODE
 local PART = segment_types.PART
 local TF_TYPE_ARGUMENTS = segment_types.TF_TYPE_ARGUMENTS
 
@@ -80,11 +82,21 @@ local F_TYPE_ARGUMENTS = segment_subtypes.TF_TYPE_ARGUMENTS.F_TYPE_ARGUMENTS
 
 local expansion_context_types = {
   BOOLEAN_EXPRESSION = BOOLEAN_EXPRESSION,
+  COMPARISON_CODE = COMPARISON_CODE,
 }
 
 assert(BOOLEAN_EXPRESSION == expansion_context_types.BOOLEAN_EXPRESSION)
+assert(COMPARISON_CODE == expansion_context_types.COMPARISON_CODE)
 
 table.insert(expansion_context_types, BOOLEAN_EXPRESSION)
+table.insert(expansion_context_types, COMPARISON_CODE)
+
+local return_value_types = {
+  "maybe_returns_true",
+  "maybe_returns_false",
+  "maybe_returns_same",
+  "maybe_returns_swapped",
+}
 
 -- Get the token range for a given call.
 local function get_call_token_range(calls)
@@ -508,9 +520,17 @@ local function get_calls(states, file_number, options, part_number, segment)
       ::retry_control_sequence::
       local csname_token_range = new_range(token_number, next_token_number, EXCLUSIVE, #transformed_tokens, map_back, #tokens)
       local variable_type = lpeg.match(parsers.any_expl3_variable_or_constant_csname, csname)
-      local boolean_expression_argument_numbers_index = {}
-      for _, argument_number in ipairs(lpeg.match(parsers.expl3_function_with_boolean_expression_argument_csname, csname)) do
-        boolean_expression_argument_numbers_index[argument_number] = true
+      -- Identify n-type arguments that contain separately analyzed code.
+      local nested_segment_type_index = {}
+      for _, parser_and_nested_segment_type in ipairs({
+        {parsers.expl3_function_with_boolean_expression_argument_csname, BOOLEAN_EXPRESSION},
+        {parsers.expl3_function_with_comparison_code_argument_csname, COMPARISON_CODE},
+      }) do
+        local parser, nested_segment_type = table.unpack(parser_and_nested_segment_type)
+        for _, argument_number in ipairs(lpeg.match(parser, csname)) do
+          assert(nested_segment_type_index[argument_number] == nil)
+          nested_segment_type_index[argument_number] = nested_segment_type
+        end
       end
       if variable_type ~= nil then  -- a standalone variable or constant, record it
         -- Estimate the expandability of the standalone variable or constant.
@@ -540,15 +560,17 @@ local function get_calls(states, file_number, options, part_number, segment)
           if argument.specifier == "x" then
             maybe_fully_expandable, maybe_restricted_expandable = false, false
           elseif argument.specifier == "n" then
-            if boolean_expression_argument_numbers_index[argument_number] then
+            local nested_segment_type = nested_segment_type_index[argument_number]
+            if nested_segment_type ~= nil then
               argument.analyzed = true
               local nested_segment = {
-                type = BOOLEAN_EXPRESSION,
+                type = nested_segment_type,
                 location = segment.location,
                 nesting_depth = segment.nesting_depth + 1,
                 transformed_tokens = {
                   tokens = transformed_tokens,
                   token_range = argument.token_range,
+                  outer_token_range = argument.outer_token_range or argument.token_range,
                   map_back = map_back,
                   map_forward = map_forward,
                 },
@@ -565,6 +587,7 @@ local function get_calls(states, file_number, options, part_number, segment)
               transformed_tokens = {
                 tokens = transformed_tokens,
                 token_range = argument.token_range,
+                outer_token_range = argument.outer_token_range or argument.token_range,
                 map_back = map_back,
                 map_forward = map_forward,
               },
@@ -860,7 +883,12 @@ local function get_calls(states, file_number, options, part_number, segment)
             type = CSNAME,
             payload = csname,
           }
-          segment.expandability:weaken_all(maybe_fully_expandable, maybe_restricted_expandable, expandability_reason)
+          if lpeg.match(parsers.expl3_sort_return_csname, csname) ~= nil then
+            segment.expandability:weaken_all_except(
+              COMPARISON_CODE, maybe_fully_expandable, maybe_restricted_expandable, expandability_reason)
+          else
+            segment.expandability:weaken_all(maybe_fully_expandable, maybe_restricted_expandable, expandability_reason)
+          end
         end
         table.insert(calls, call)
         token_number = next_token_number
@@ -908,8 +936,13 @@ add_segment = function(states, file_number, options, part_number, segment)
 
   assert(results.segments ~= nil)
   assert(results.segment_type_index ~= nil)
+  assert(segment.transformed_tokens.token_range ~= nil)
+  assert(segment.transformed_tokens.outer_token_range ~= nil)
   segment.expandability = new_expandability()  -- later weakened by `get_calls()` and following analyses
-  segment.maybe_returns_true, segment.maybe_returns_false = false, false  -- later strengthened by following analyses
+  -- Initialize the return-value estimates, later strengthened by following analyses.
+  for _, return_value_type in ipairs(return_value_types) do
+    segment[return_value_type] = false
+  end
   segment.has_nested_tf_branch_segments = false  -- later refined by `get_calls()`
   if segment.min_reaching_nesting_depth == nil then
     assert(segment.nesting_depth ~= nil)
@@ -935,6 +968,7 @@ local function analyze_and_report_issues(states, file_number, options)  -- luach
 
   results.segments, results.segment_type_index = {}, {}
   for part_number, part_tokens in ipairs(results.tokens) do
+    local token_range = new_range(1, #part_tokens, INCLUSIVE, #part_tokens)
     local segment = {
       type = PART,
       location = {
@@ -944,7 +978,8 @@ local function analyze_and_report_issues(states, file_number, options)  -- luach
       nesting_depth = 1,
       transformed_tokens = {
         tokens = part_tokens,
-        token_range = new_range(1, #part_tokens, INCLUSIVE, #part_tokens),
+        token_range = token_range,
+        outer_token_range = token_range,
         map_back = identity,
         map_forward = identity,
       },
@@ -1003,6 +1038,7 @@ return {
       "segment_type_index",
     },
   },
+  return_value_types = return_value_types,
   segment_types = segment_types,
   segment_subtypes = segment_subtypes,
   substeps = {

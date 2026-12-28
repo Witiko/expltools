@@ -92,28 +92,34 @@ A conditional function has no return value.
  /e513-01.tex
  /e513-02.tex
 
-### Comparison code with no return value {.e}
+### Comparison code with no return value {.e label=e514}
 A comparison code [@latexteam2024interfaces, Section 6.1] has no return value.
 
- /e515-01.tex
- /e515-02.tex
-
-<!--
-
-  The same considerations apply as for the previous issue (E513).
-
-  Unlike these issues, comparison codes use `\sort_return_same:` and
-  `\sort_return_swapped:` rather than `prg_return_true:` and
-  `\prg_return_false:`.
-
--->
+ /e514-01.tex
+ /e514-02.tex
 
 The above example has been taken from @latexteam2024interfaces [Chapter 6].
 
 ### Paragraph token in the parameter of a "nopar" function {.e}
 An argument that contains `\par` tokens may reach a function with the "nopar" restriction.
 
- /e516.tex
+``` tex
+\cs_new_nopar:Nn
+  \example_foo:n
+  { #1 }
+\cs_new:nn
+  \example_bar:n
+  {
+    \example_foo:n
+      { #1 }
+  }
+\example_bar:n
+  {
+    foo
+    \par  % error on this line
+    bar
+  }
+```
 
 <!--
 

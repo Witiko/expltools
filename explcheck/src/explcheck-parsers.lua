@@ -353,6 +353,13 @@ local expl3_conditional_function_return_csname = (
   * eof
 )
 
+local expl3_sort_return_csname = (
+  P("sort_return_")
+  * C(P("same") + P("swapped"))
+  * colon
+  * eof
+)
+
 local expl3_well_known_prefixes = (
   expl3_variable_or_constant_type
   + P("benchmark")
@@ -627,6 +634,11 @@ local expl3_function_with_boolean_expression_argument_csname = (
     + P("while_do:n") * Cc({1})
   )
   + P("debug_assert:nn") * Cc({2})
+  + Cc({})
+)
+
+local expl3_function_with_comparison_code_argument_csname = (
+  (P("tl") + P("seq") + P("clist")) * P("_sort:Nn") * eof * Cc({2})
   + Cc({})
 )
 
@@ -1234,13 +1246,18 @@ return {
   expl3_function_call_with_lua_code_argument_csname = expl3_function_call_with_lua_code_argument_csname,
   expl3_function_csname = expl3_function_csname,
   expl3_function_definition_csname = expl3_function_definition_csname,
+  expl3_function_undefinition_csname = expl3_function_undefinition_csname,
   expl3_function_variant_definition_csname = expl3_function_variant_definition_csname,
   expl3_function_with_boolean_expression_argument_csname = expl3_function_with_boolean_expression_argument_csname,
+  expl3_function_with_comparison_code_argument_csname = expl3_function_with_comparison_code_argument_csname,
+  expl3like_csname = expl3like_csname,
+  expl3like_function_csname = expl3like_function_csname,
+  expl3like_material = expl3like_material,
   expl3_message_definition = expl3_message_definition,
   expl3_message_use = expl3_message_use,
   expl3_quark_or_scan_mark_csname = expl3_quark_or_scan_mark_csname,
   expl3_scratch_variable_csname = expl3_scratch_variable_csname,
-  expl3_function_undefinition_csname = expl3_function_undefinition_csname,
+  expl3_sort_return_csname = expl3_sort_return_csname,
   expl3_unexpandable_variable_or_constant_csname = expl3_unexpandable_variable_or_constant_csname,
   expl3_variable_declaration_csname = expl3_variable_declaration_csname,
   expl3_variable_definition_csname = expl3_variable_definition_csname,
@@ -1250,15 +1267,12 @@ return {
   expl3_variable_use_csname = expl3_variable_use_csname,
   expl3_well_known_csname = expl3_well_known_csname,
   expl3_well_known_message_name = expl3_well_known_message_name,
-  expl3like_csname = expl3like_csname,
-  expl3like_function_csname = expl3like_function_csname,
-  expl3like_material = expl3like_material,
   expl_syntax_off = expl_syntax_off,
   expl_syntax_on = expl_syntax_on,
   fail = fail,
   ignored_issues = ignored_issues,
-  latex_style_file_content = latex_style_file_content,
   latex3_csname = latex3_csname,
+  latex_style_file_content = latex_style_file_content,
   linechar = linechar,
   newline = newline,
   N_or_n_type_argument_specifier = N_or_n_type_argument_specifier,
