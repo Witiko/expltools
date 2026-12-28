@@ -103,21 +103,31 @@ This version of explcheck has fixed the following problems:
   unnecessarily weakening their confidence to `MAYBE` when merging incoming
   paths in the flow graph.
 
-- Ensure convergence of the outer loop of the reaching definitions algorithm,
-  assuming convergence of the inner loops. (#240)
+- Ensure convergence of the inner and outer loops of the reaching definitions
+  algorithm unless explicitly truncated. (#240)
 
   While the topology of the flow graph remains unchanged, the confidence
   of a dynamic edge may only be strengthened once and subsequently weakened
   once. Whenever new dynamic edges are discovered, these restrictions are
   reset for all edges.
 
-- Correct the theoretical upper bound on the number of outer iterations
-  of the reaching definitions algorithm. (#240)
+  Similarly, in the inner loops, the confidence of a reaching definition
+  after a statement may only be strengthened once and subsequently weakened
+  once. These restrictions are reset locally whenever new incoming facts
+  are discovered at the corresponding vertex of the flow graph.
 
-  Previously, this bound could be exceeded even for converging inputs.
-  The new bound takes into account the number of potential correspondences
-  between function calls and variable uses and their direct definitions,
-  including those reachable through indirect definitions and function variants.
+- Correct the theoretical upper bounds on the number of inner and outer
+  iterations of the reaching definitions algorithm. (#240)
+
+  The new outer bound takes into account the number of potential
+  correspondences between function calls and variable uses and their direct
+  definitions, including those reachable through indirect definitions and
+  function variants.
+
+  The new inner bound takes into account the number of potential reaching
+  definitions and the degrees of vertices in the flow graph.
+
+  Both bounds account for changes in confidence estimates.
 
 #### Warnings and errors
 
