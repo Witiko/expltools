@@ -3596,8 +3596,10 @@ local function may_return_outside_tf_branches(segment, statement)
       if argument.analyzed and argument.segment_number ~= nil then
         goto next_argument
       end
+      -- Ignore simple tokens and variables or constants that do not store executable token lists.
       for _, token in argument.token_range:enumerate(transformed_tokens, map_forward) do
-        if not is_token_simple(token) then
+        if not is_token_simple(token) and
+            (token.type ~= CONTROL_SEQUENCE or lpeg.match(parsers.expl3_data_only_variable_or_constant_csname, token.payload) == nil) then
           return true
         end
       end

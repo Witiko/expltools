@@ -5,6 +5,7 @@
       { { a } { \prg_return_true: } { b } { \prg_return_false: } }
       { }
   }
+
 % A return from an unanalyzed case may enable a branch of a later call.
 \prg_new_conditional:Nnn \example_case_with_fallback:n { TF }
   {
@@ -31,3 +32,18 @@
 \prg_new_conditional:Nnn  % noqa: e513
   \example_no_return_analyzed: { TF }
   { \bool_if:nTF { \c_true_bool } { } { } }
+
+% Boolean and integer variables cannot by themselves supply return values.
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_no_return_bool: { TF }
+  { \bool_if:NTF \l_tmpa_bool { } { } }
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_no_return_int: { TF }
+  { \int_compare:nNnTF { \l_tmpa_int } > { 0 } { } { } }
+
+% Parameters and expandable token lists may contain executable code.
+\prg_new_conditional:Nnn \example_parameter:n { TF }
+  { \str_if_eq:eeTF { #1 } { a } { } { } }
+\tl_set:Nn \l_tmpa_tl { \prg_return_true: }
+\prg_new_conditional:Nnn \example_token_list: { TF }
+  { \str_if_eq:eeTF { \l_tmpa_tl } { a } { } { } }

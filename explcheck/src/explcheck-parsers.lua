@@ -277,7 +277,7 @@ local any_type = C(
     )
   )
 )
-local any_expl3_variable_or_constant_csname = (
+local expl3_variable_or_constant_csname_prefix = (
   S("cgl")  -- scope
   * underscore
   * (
@@ -287,8 +287,8 @@ local any_expl3_variable_or_constant_csname = (
     * letter * (letter + underscore * -#any_type)^0  -- description
   )
   * underscore
-  * any_type
 )
+local any_expl3_variable_or_constant_csname = expl3_variable_or_constant_csname_prefix * any_type
 
 local expl3like_material = (
   expl3_catcodes[0]
@@ -331,6 +331,21 @@ local expl3_unexpandable_variable_or_constant_type = (
 local expl3_variable_or_constant_type = (
   expl3_expandable_variable_or_constant_type
   + expl3_unexpandable_variable_or_constant_type
+)
+
+local expl3_data_only_variable_or_constant_type = (
+  P("bool")
+  + P("dim")
+  + P("fp")
+  + P("int")
+  + P("muskip")
+  + P("skip")
+  + P("str")
+)
+local expl3_data_only_variable_or_constant_csname = (
+  expl3_variable_or_constant_csname_prefix
+  * expl3_data_only_variable_or_constant_type
+  * eof
 )
 
 local expl3_unexpandable_variable_or_constant_csname = (
@@ -1246,6 +1261,7 @@ return {
   expl3_catcodes = expl3_catcodes,
   expl3_conditional_function_return_csname = expl3_conditional_function_return_csname,
   expl3_csname_history = expl3_csname_history,
+  expl3_data_only_variable_or_constant_csname = expl3_data_only_variable_or_constant_csname,
   expl3_deprecated_csname = expl3_deprecated_csname,
   expl3_endlinechar = expl3_endlinechar,
   expl3_expansion_csname = expl3_expansion_csname,
