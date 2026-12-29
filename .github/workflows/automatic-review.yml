@@ -19,10 +19,20 @@ jobs:
           fetch-depth: 0
       - name: Check out shallow submodules
         run: git submodule update --init --depth 1
+      - name: Install Claude Code
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          cat > "$RUNNER_TEMP/claude-wrapper" <<'EOF'
+          #!/bin/sh
+          unset CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_ACTION
+          exec "$HOME/.local/bin/claude" "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/claude-wrapper"
       - name: Add automatic review comments
-        uses: anthropics/claude-code-action@v1.0.247
+        uses: anthropics/claude-code-action@v1.0.298
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          path_to_claude_code_executable: ${{ runner.temp }}/claude-wrapper
           show_full_output: true
           prompt: |
             REPO: ${{ github.repository }}
