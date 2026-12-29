@@ -1,6 +1,15 @@
 \clist_set:Nn
   \l_tmpa_clist
   { 3 , 01 , -2 , 5 , +1 }
-\clist_sort:Nn  % error on this line
+\seq_set_from_clist:NN
+  \l_tmpa_seq
   \l_tmpa_clist
-  { foo }
+\clist_sort:Nn
+  \l_tmpa_clist
+  { foo }  % error on this line
+\seq_gsort:Nn
+  \l_tmpa_seq
+  { foo }  % error on this line
+\clist_sort:cn
+  { l_tmpa_clist }
+  { foo }  % error on this line

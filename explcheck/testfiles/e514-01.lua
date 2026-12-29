@@ -10,10 +10,10 @@ local options = {
 local state = table.unpack(utils.process_files({filename}, options))
 local issues, results = state.issues, state.results
 
-assert(#issues.errors == 1)
+assert(#issues.errors == 3)
 assert(#issues.warnings == 0)
 
-local expected_line_numbers = {{6, 6}}
+local expected_line_numbers = {{9, 9}, {12, 12}, {15, 15}}
 for index, err in ipairs(sort_issues(issues.errors)) do
   assert(err[1] == "e514")
   assert(err[2] == "comparison code with no return value")
