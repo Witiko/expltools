@@ -1,0 +1,33 @@
+% An unanalyzed case argument may return even when the fallback does not.
+\prg_new_conditional:Nnn \example_case:n { TF }
+  {
+    \str_case:nnF { #1 }
+      { { a } { \prg_return_true: } { b } { \prg_return_false: } }
+      { }
+  }
+% A return from an unanalyzed case may enable a branch of a later call.
+\prg_new_conditional:Nnn \example_case_with_fallback:n { TF }
+  {
+    \str_case:nnF { #1 }
+      { { a } { \prg_return_true: } }
+      { \prg_return_false: }
+  }
+\prg_new_conditional:Nnn \example_case_caller: { TF }
+  { \example_case_with_fallback:nTF { a } { \prg_return_true: } { } }
+\example_case_caller:TF { } { }
+
+% A user-defined call without a reaching definition may also execute code
+% in a non-branch argument, even if marked as analyzed for code coverage.
+\prg_new_conditional:Nnn \example_unresolved: { TF }
+  { \example_later:nTF { \prg_return_true: } { } { } }  % noqa: e505
+\example_unresolved:TF { } { }
+\prg_new_conditional:Nnn \example_later:n { TF }
+  { \prg_return_true: }
+
+% Simple or separately analyzed arguments do not provide return values.
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_no_return_simple: { TF }
+  { \str_if_eq:nnTF { a } { b } { } { } }
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_no_return_analyzed: { TF }
+  { \bool_if:nTF { \c_true_bool } { } { } }
