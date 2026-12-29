@@ -638,7 +638,13 @@ local expl3_function_with_boolean_expression_argument_csname = (
 )
 
 local expl3_function_with_comparison_code_argument_csname = (
-  (P("tl") + P("seq") + P("clist")) * P("_sort:Nn") * eof * Cc({2})
+  (P("tl") + P("seq") + P("clist"))
+  * underscore
+  * P("g")^-1 * P("sort:")
+  * defined_csname_argument_specifier
+  * P("n")
+  * eof
+  * Cc({2})
   + Cc({})
 )
 
