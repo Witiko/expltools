@@ -11,7 +11,12 @@
 \clist_sort:Nn
   \l_tmpa_clist
   {
-    \example_foo:nn
-      { 12 }
-      { 34 }
+    \cs_new:Nn
+      \example_bar:
+      {
+        \example_foo:nn
+          { #1 }
+          { #2 }
+      }
+    \example_bar:
   }

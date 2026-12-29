@@ -562,20 +562,41 @@ local function get_calls(states, file_number, options, part_number, segment)
           elseif argument.specifier == "n" then
             local nested_segment_type = nested_segment_type_index[argument_number]
             if nested_segment_type ~= nil then
+              local nested_transformed_tokens, nested_map_back, nested_map_forward = transformed_tokens, map_back, map_forward
+              -- Sorting comparison code, like a function replacement text, has parameters of its own.
+              if nested_segment_type == COMPARISON_CODE then
+                local comparison_code_token_range = new_range(
+                  map_forward(argument.token_range:start()),
+                  map_forward(argument.token_range:stop()),
+                  INCLUSIVE + MAYBE_EMPTY,
+                  #transformed_tokens
+                )
+                local second_map_back, second_map_forward
+                nested_transformed_tokens, second_map_back, second_map_forward = transform_replacement_text_tokens(
+                  content, transformed_tokens, issues, 2, comparison_code_token_range
+                )
+                if nested_transformed_tokens == nil then  -- we couldn't parse the comparison code
+                  goto skip_nested_segment
+                end
+                assert(second_map_back ~= nil and second_map_forward ~= nil)
+                nested_map_back = function(...) return map_back(second_map_back(...)) end
+                nested_map_forward = function(...) return second_map_forward(map_forward(...)) end
+              end
               argument.analyzed = true
               local nested_segment = {
                 type = nested_segment_type,
                 location = segment.location,
                 nesting_depth = segment.nesting_depth + 1,
                 transformed_tokens = {
-                  tokens = transformed_tokens,
+                  tokens = nested_transformed_tokens,
                   token_range = argument.token_range,
                   outer_token_range = argument.outer_token_range or argument.token_range,
-                  map_back = map_back,
-                  map_forward = map_forward,
+                  map_back = nested_map_back,
+                  map_forward = nested_map_forward,
                 },
               }
               argument.segment_number = add_segment(states, file_number, options, part_number, nested_segment)
+              ::skip_nested_segment::
             end
           elseif argument.specifier == "T" or argument.specifier == "F" then
             segment.has_nested_tf_branch_segments = true
