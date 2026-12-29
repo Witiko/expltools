@@ -1770,13 +1770,6 @@ local function analyze_group_wide_statements(states, _, options)
       end,
       has_index = true,
     },
-    OTHER_STATEMENT = {
-      match = function(statement)
-        return statement.type == OTHER_STATEMENT
-      end,
-      has_segment_list = true,
-      has_statement_list = true,
-    },
   }
 
   -- Initialize empty segment lists for each statement category that maintains a list.
@@ -3583,6 +3576,37 @@ local function determine_maybe_multiply_defined_functions(states, file_number, _
   end
 end
 
+-- Determine whether an unrecognized statement or an unresolved function call may return a value independently of its T- or F-branches.
+local function may_return_outside_tf_branches(segment, statement)
+  assert(statement.type == OTHER_STATEMENT or statement.type == FUNCTION_CALL)
+  if statement.tf_branch_segments == nil then
+    return true
+  end
+
+  -- A non-branch argument may itself contain code that returns a value (e.g. the case code of a `\str_case:nnTF` call).
+  -- In this case, conservatively allow all return values even if the T- and F-branches do not return any values.
+  local transformed_tokens = segment.transformed_tokens.tokens
+  local map_forward = segment.transformed_tokens.map_forward
+  for _, call in statement.call_range:enumerate(segment.calls) do
+    for _, argument in ipairs(call.arguments or {}) do
+      if argument.specifier == "T" or argument.specifier == "F" then
+        goto next_argument
+      end
+      -- Exclude arguments analyzed as separate segments.
+      if argument.analyzed and argument.segment_number ~= nil then
+        goto next_argument
+      end
+      for _, token in argument.token_range:enumerate(transformed_tokens, map_forward) do
+        if not is_token_simple(token) then
+          return true
+        end
+      end
+      ::next_argument::
+    end
+  end
+  return false
+end
+
 -- Strengthen the return-value estimates for segments and statements.
 local function strengthen_return_value_estimates(states, file_number, _)
   assert(states.results.statement_analysis ~= nil)
@@ -3608,11 +3632,11 @@ local function strengthen_return_value_estimates(states, file_number, _)
     end
   end
 
-  -- Strengthen the estimates for all segments that contain unrecognized statements without T- or F-branches.
-  for statement_number, statement in ipairs(results.statement_analysis.statement_lists.OTHER_STATEMENT) do
-    if statement.type ~= FUNCTION_CALL and statement.tf_branch_segments == nil then
+  -- Strengthen the estimates for all segments that contain unrecognized statements that may return independently of their branches.
+  for _, called_function_or_variant in ipairs(results.statement_analysis.called_functions_and_variants) do
+    local segment, statement = table.unpack(called_function_or_variant)
+    if statement.type ~= FUNCTION_CALL and may_return_outside_tf_branches(segment, statement) then
       assert(statement.type == OTHER_STATEMENT)
-      local segment = results.statement_analysis.segment_lists.OTHER_STATEMENT[statement_number]
       for _, return_value_type in ipairs(return_value_types) do
         segment[return_value_type] = true
       end
@@ -3636,6 +3660,7 @@ return {
   get_all_tf_branches = get_all_tf_branches,
   get_all_tf_branches_for = get_all_tf_branches_for,
   is_confused = is_confused,
+  may_return_outside_tf_branches = may_return_outside_tf_branches,
   name = "semantic analysis",
   name_types = name_types,
   outputs = {

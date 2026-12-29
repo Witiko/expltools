@@ -23,6 +23,7 @@ local _get_function_calls = semantic_analysis.get_function_calls
 local _get_function_definitions = semantic_analysis.get_function_definitions
 local get_all_tf_branches = semantic_analysis.get_all_tf_branches
 local get_all_tf_branches_for = semantic_analysis.get_all_tf_branches_for
+local may_return_outside_tf_branches = semantic_analysis.may_return_outside_tf_branches
 local name_types = semantic_analysis.name_types
 local statement_types = semantic_analysis.statement_types
 local statement_subtypes = semantic_analysis.statement_subtypes
@@ -2369,7 +2370,7 @@ local function determine_return_values(states, _, _)
       end
       has_function_definitions = true
     end
-    if not has_function_definitions and statement.tf_branch_segments == nil then
+    if not has_function_definitions and may_return_outside_tf_branches(segment, statement) then
       for _, return_value_type in ipairs(return_value_types) do
         segment[return_value_type] = true
       end
