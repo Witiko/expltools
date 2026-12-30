@@ -1673,28 +1673,35 @@ local function draw_group_wide_dynamic_edges(states, _, options)
     states.results.csname_definition_in_edge_index = {}
     states.results.elided_csname_use_out_edge_index = {}
 
-    -- Record potential return-value dependencies independently of whether a flow edge can be drawn. Recompute these
+    -- Record potential function definitions independently of whether a flow edge can be drawn. Recompute these
     -- indexes in each outer iteration, but do not use them to change the reaching definitions or the dynamic edges.
-    -- For function calls, record the terminal direct definitions; for indirect/variant definitions, record their immediate bases.
+    -- Expandability depends on immediate definitions, including the expansion behavior of indirect and variant definitions.
+    -- Return values of function calls depend on the terminal direct definitions, which also determine conditional branching.
     -- Separately index dependents with unresolved definitions, and calls whose branches are not fully represented by dynamic edges.
-    local return_value_definition_lists, return_value_definition_indexes = {}, {}
-    local unresolved_return_value_dependency_index, incomplete_tf_branch_statement_index = {}, {}
-    states.results.return_value_definition_lists = return_value_definition_lists
-    states.results.unresolved_return_value_dependency_index = unresolved_return_value_dependency_index
+    local reaching_function_definition_lists, reaching_function_definition_indexes = {}, {}
+    local direct_reaching_function_definition_lists, direct_reaching_function_definition_indexes = {}, {}
+    local unresolved_function_definition_dependency_index, incomplete_tf_branch_statement_index = {}, {}
+    states.results.reaching_function_definition_lists = reaching_function_definition_lists
+    states.results.direct_reaching_function_definition_lists = direct_reaching_function_definition_lists
+    states.results.unresolved_function_definition_dependency_index = unresolved_function_definition_dependency_index
     states.results.incomplete_tf_branch_statement_index = incomplete_tf_branch_statement_index
 
-    local function record_return_value_definition(statement, definition_statement)
+    local function record_function_definition(definition_lists, definition_indexes, statement, definition_statement)
       if definition_statement.type ~= FUNCTION_DEFINITION and definition_statement.type ~= FUNCTION_VARIANT_DEFINITION then
-        unresolved_return_value_dependency_index[statement] = true
+        unresolved_function_definition_dependency_index[statement] = true
         return
       end
-      if return_value_definition_lists[statement] == nil then
-        return_value_definition_lists[statement], return_value_definition_indexes[statement] = {}, {}
+      if definition_lists[statement] == nil then
+        definition_lists[statement], definition_indexes[statement] = {}, {}
       end
-      if return_value_definition_indexes[statement][definition_statement] == nil then
-        return_value_definition_indexes[statement][definition_statement] = true
-        table.insert(return_value_definition_lists[statement], definition_statement)
+      if definition_indexes[statement][definition_statement] == nil then
+        definition_indexes[statement][definition_statement] = true
+        table.insert(definition_lists[statement], definition_statement)
       end
+    end
+
+    local function record_reaching_function_definition(statement, definition_statement)
+      record_function_definition(reaching_function_definition_lists, reaching_function_definition_indexes, statement, definition_statement)
     end
 
     for _, edge_types_statement_list_and_current_edges in ipairs({
@@ -1718,7 +1725,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         -- A use with unresolved definitions may return outside the represented flow paths. Keep its static alternatives.
         local function record_unresolved_definition()
           if outgoing_edge_type == FUNCTION_CALL then
-            unresolved_return_value_dependency_index[csname_use_statement] = true
+            unresolved_function_definition_dependency_index[csname_use_statement] = true
           end
           if csname_use_statement.tf_branch_segments ~= nil then
             incomplete_tf_branch_statement_index[csname_use_statement] = true
@@ -1731,6 +1738,9 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         for _, definition in ipairs(reaching_definition_index[used_csname] or {}) do
           assert(definition.csname == used_csname)
           table.insert(intermediate_reaching_definition_list, definition)
+          if outgoing_edge_type == FUNCTION_CALL then
+            record_reaching_function_definition(csname_use_statement, get_statement_from_location(states, definition))
+          end
         end
 
         -- Then, resolve all function variant and indirect function/variable definitions to the originating direct function/variable
@@ -1803,7 +1813,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                 assert(is_well_behaved(other_statement))
                 -- Record every immediate base definition, even if it has no analyzed replacement text.
                 if outgoing_edge_type == FUNCTION_CALL and statement.type ~= VARIABLE_DEFINITION then
-                  record_return_value_definition(statement, other_statement)
+                  record_reaching_function_definition(statement, other_statement)
                 end
                 -- Copy the base definition before weakening its confidence or recording a hop, so that the hop chain
                 -- cannot modify any reaching definitions or other hop chains.
@@ -1834,7 +1844,12 @@ local function draw_group_wide_dynamic_edges(states, _, options)
 
           -- Include direct definitions even when their replacement texts have no corresponding flow edges.
           if outgoing_edge_type == FUNCTION_CALL then
-            record_return_value_definition(csname_use_statement, csname_definition_statement)
+            record_function_definition(
+              direct_reaching_function_definition_lists,
+              direct_reaching_function_definition_indexes,
+              csname_use_statement,
+              csname_definition_statement
+            )
           end
           if csname_use_statement.tf_branch_segments ~= nil and not csname_definition_statement.is_conditional then
             incomplete_tf_branch_statement_index[csname_use_statement] = true
@@ -2023,14 +2038,8 @@ local function draw_group_wide_dynamic_edges(states, _, options)
 
   states.results.csname_use = {}
 
-  states.results.csname_use.statement_lists, states.results.csname_use.statement_indexes = {}, {}
-  local statement_lists, statement_indexes = states.results.csname_use.statement_lists, states.results.csname_use.statement_indexes
-
   states.results.csname_use.unprotected_function_definition_lists = {}
   local unprotected_function_definition_lists = states.results.csname_use.unprotected_function_definition_lists
-
-  states.results.csname_use.hop_lists, states.results.csname_use.next_hop_indexes = {}, {}
-  local hop_lists, next_hop_indexes = states.results.csname_use.hop_lists, states.results.csname_use.next_hop_indexes
 
   for _, current_edges_edge_index_name_and_edge_type in ipairs({
     {current_function_call_edges, "function_call_out", FUNCTION_CALL},
@@ -2040,12 +2049,6 @@ local function draw_group_wide_dynamic_edges(states, _, options)
     assert(type(current_edges) == "table")
 
     edge_indexes[edge_index_name] = {}
-
-    statement_lists[edge_type], statement_indexes[edge_type] = {}, {}
-    local statement_list, statement_index = statement_lists[edge_type], statement_indexes[edge_type]
-
-    hop_lists[edge_type], next_hop_indexes[edge_type] = {}, {}
-    local hop_list, next_hop_index, seen_hops = hop_lists[edge_type], next_hop_indexes[edge_type], {}
 
     for _, edge in ipairs(current_edges) do
 
@@ -2100,13 +2103,6 @@ local function draw_group_wide_dynamic_edges(states, _, options)
       -- Index the edges by their originating statements.
       _index_edge(REACHING_DEFINITION, edge_index_name, 'from', edge)
 
-      -- Record the statements used in the edges.
-      table.insert(statement_list, csname_use_statement_location)
-      if statement_index[definition_statement] == nil then
-        statement_index[definition_statement] = {}
-      end
-      table.insert(statement_index[definition_statement], edge.from)
-
       if definition_statement.type == FUNCTION_DEFINITION and
         definition_statement.subtype == FUNCTION_DEFINITION_DIRECT and
         not definition_statement.is_protected
@@ -2116,27 +2112,6 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         end
         table.insert(unprotected_function_definition_lists[definition_file_number], definition)
       end
-
-      -- Index the immediate base definitions of each indirect/variant definition and function call/variable use.
-      local previous_definition
-      for _, other_definition in ipairs(edge.hops) do
-        local other_statement = get_statement_from_location(states, other_definition)
-        if previous_definition ~= nil then
-          if next_hop_index[other_statement] == nil then
-            next_hop_index[other_statement] = {}
-          end
-          table.insert(next_hop_index[other_statement], previous_definition)
-        end
-        if seen_hops[other_statement] == nil then
-          seen_hops[other_statement] = true
-          table.insert(hop_list, other_definition)
-        end
-        previous_definition = other_definition
-      end
-      if next_hop_index[csname_use_statement] == nil then
-        next_hop_index[csname_use_statement] = {}
-      end
-      table.insert(next_hop_index[csname_use_statement], previous_definition)
 
       ::next_edge::
     end
@@ -2158,90 +2133,18 @@ local function draw_group_wide_dynamic_edges(states, _, options)
   end
 end
 
--- Produce all indirect/variant definitions used in function call edges that are relevant for the expandability analysis.
-local function get_called_function_definitions(states)
-  local other_statement_locations = states.results.csname_use.hop_lists[FUNCTION_CALL]
-  assert(other_statement_locations ~= nil)
-
-  local other_statement_number = 1
-  return function()
-    if other_statement_number > #other_statement_locations then
-      return nil
-    else
-      local other_statement_location = other_statement_locations[other_statement_number]
-      local other_statement = get_statement_from_location(states, other_statement_location)
-      other_statement_number = other_statement_number + 1
-      return other_statement
-    end
-  end
-end
-
--- Determine the immediate potential function definitions for a function call or indirect/variant definition using
--- function call edges.
-local function get_edge_based_function_definitions_for(states, statement)
-  assert(
-    statement.type == FUNCTION_CALL or
-    statement.type == FUNCTION_VARIANT_DEFINITION or
-    statement.type == FUNCTION_DEFINITION and statement.subtype == FUNCTION_DEFINITION_INDIRECT
-  )
-
-  local other_statement_locations = states.results.csname_use.next_hop_indexes[FUNCTION_CALL][statement]
-  if other_statement_locations == nil then
+-- Determine the immediate potential function definitions for a function call or indirect/variant definition.
+-- An unresolved alternative provides permanent expandability support, so do not weaken a dependent based on its resolved
+-- alternatives in that case.
+local function get_reaching_function_definitions_for(states, statement)
+  if states.results.unresolved_function_definition_dependency_index[statement] then
     return empty_iterator
   end
-  assert(other_statement_locations ~= nil)
-
-  local other_statement_number = 1
+  local definitions = states.results.reaching_function_definition_lists[statement] or {}
+  local definition_number = 0
   return function()
-    if other_statement_number > #other_statement_locations then
-      return nil
-    else
-      local other_statement_location = other_statement_locations[other_statement_number]
-      local other_statement = get_statement_from_location(states, other_statement_location)
-      other_statement_number = other_statement_number + 1
-      return other_statement
-    end
-  end
-end
-
--- Produce all function call statements used in function call edges that are relevant for the expandability analysis.
-local function get_reachable_function_calls(states)
-  local other_statement_locations = states.results.csname_use.statement_lists[FUNCTION_CALL]
-  assert(other_statement_locations ~= nil)
-
-  local other_statement_number = 1
-  return function()
-    if other_statement_number > #other_statement_locations then
-      return nil
-    else
-      local other_statement_location = other_statement_locations[other_statement_number]
-      local other_statement = get_statement_from_location(states, other_statement_location)
-      other_statement_number = other_statement_number + 1
-      return other_statement_location.chunk.segment, other_statement
-    end
-  end
-end
-
--- Determine the potential function calls for a function (variant) definition using function call edges.
-local function get_edge_based_function_calls_for(states, statement)
-  assert(statement.type == FUNCTION_DEFINITION or statement.type == FUNCTION_VARIANT_DEFINITION)
-
-  local other_statement_locations = states.results.csname_use.statement_indexes[FUNCTION_CALL][statement]
-  if other_statement_locations == nil then
-    return empty_iterator
-  end
-  assert(other_statement_locations ~= nil)
-
-  local other_statement_number = 1
-  return function()
-    if other_statement_number > #other_statement_locations then
-      return nil
-    else
-      local other_statement_location = other_statement_locations[other_statement_number]
-      local other_statement = get_statement_from_location(states, other_statement_location)
-      other_statement_number = other_statement_number + 1
-      return other_statement_location.chunk.segment, other_statement
-    end
+    definition_number = definition_number + 1
+    return definitions[definition_number]
   end
 end
 
@@ -2286,7 +2189,13 @@ local function determine_return_values(states, _, _)
   end
 
   local function get_function_definitions_for(statement)
-    local definitions = states.results.return_value_definition_lists[statement] or {}
+    local definition_lists
+    if statement.type == FUNCTION_CALL then
+      definition_lists = states.results.direct_reaching_function_definition_lists
+    else
+      definition_lists = states.results.reaching_function_definition_lists
+    end
+    local definitions = definition_lists[statement] or {}
     local definition_number = 0
     return function()
       definition_number = definition_number + 1
@@ -2386,7 +2295,7 @@ local function determine_return_values(states, _, _)
         add_dependency(other_statement, statement)
         has_base_function_definitions = true
       end
-      if not has_base_function_definitions or states.results.unresolved_return_value_dependency_index[statement] then
+      if not has_base_function_definitions or states.results.unresolved_function_definition_dependency_index[statement] then
         -- If any potential base definition cannot be resolved to a function, conservatively allow all return values.
         for _, return_value_type in ipairs(return_value_types) do
           statement[return_value_type] = true
@@ -2446,7 +2355,7 @@ local function determine_return_values(states, _, _)
       end
       has_function_definitions = true
     end
-    if (not has_function_definitions or states.results.unresolved_return_value_dependency_index[statement])
+    if (not has_function_definitions or states.results.unresolved_function_definition_dependency_index[statement])
         and may_return_outside_tf_branches(segment, statement) then
       for _, return_value_type in ipairs(return_value_types) do
         segment[return_value_type] = true
@@ -2607,7 +2516,7 @@ local function get_reachable_tf_branches_for(states, statement)
   end, has_implicit_branch
 end
 
--- Determine the expandability of function definitions and segments, using function call edges to determine the correspondence
+-- Determine the expandability of function definitions and segments, using reaching definitions to determine the correspondence
 -- between function (variant) definitions and function calls.
 local function determine_expandability(states, _, _)
   -- Estimate expandability once for all files in the file group, not just individual files.
@@ -2618,11 +2527,47 @@ local function determine_expandability(states, _, _)
 
   assert(states.results.drew_dynamic_edges)
 
+  -- Derive the call list and the reverse index from the same immediate definitions used to initialize the support counts.
+  -- Calls without known definitions or with unresolved alternatives cannot lose expandability support from reaching definitions.
+  local function_calls, function_call_lists = {}, {}
+  for segment, statement in _get_function_calls(false, states) do
+    local segment_and_statement
+    for definition_statement in get_reaching_function_definitions_for(states, statement) do
+      if segment_and_statement == nil then
+        segment_and_statement = {segment, statement}
+        table.insert(function_calls, segment_and_statement)
+      end
+      if function_call_lists[definition_statement] == nil then
+        function_call_lists[definition_statement] = {}
+      end
+      table.insert(function_call_lists[definition_statement], segment_and_statement)
+    end
+  end
+
+  -- Produce the selected function calls, preserving their semantic order.
+  local function iterate_function_calls(calls)
+    local call_number = 0
+    return function()
+      call_number = call_number + 1
+      if calls[call_number] ~= nil then
+        return table.unpack(calls[call_number])
+      end
+    end
+  end
+
+  local function get_function_calls()
+    return iterate_function_calls(function_calls)
+  end
+
+  local function get_function_calls_for(_, definition_statement)
+    return iterate_function_calls(function_call_lists[definition_statement] or {})
+  end
+
   return _determine_expandability(
-    get_called_function_definitions,
-    get_edge_based_function_definitions_for,
-    get_reachable_function_calls,
-    get_edge_based_function_calls_for,
+    _get_function_definitions,
+    get_reaching_function_definitions_for,
+    get_function_calls,
+    get_function_calls_for,
     get_reachable_tf_branches,
     get_reachable_tf_branches_for,
     states
