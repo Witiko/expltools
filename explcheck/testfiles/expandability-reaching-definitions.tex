@@ -66,3 +66,11 @@
   }
   { }
 \bool_set:Nn \l_tmpa_bool { \example_bool: }
+
+% An indirect definition of an unexpandable LaTeX3 function cannot supply
+% expandability support, even if its direct base definition is unavailable.
+\cs_new:Nn \example_late:N { }
+\cs_set_eq:NN \example_late:N \tl_clear:N
+\cs_new:Nn \example_late_caller:  % noqa: w512
+  { \example_late:N \l_tmpa_tl }
+\example_late_caller:

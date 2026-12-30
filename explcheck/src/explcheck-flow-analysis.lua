@@ -1677,18 +1677,28 @@ local function draw_group_wide_dynamic_edges(states, _, options)
     -- indexes in each outer iteration, but do not use them to change the reaching definitions or the dynamic edges.
     -- Expandability depends on immediate definitions, including the expansion behavior of indirect and variant definitions.
     -- Return values of function calls depend on the terminal direct definitions, which also determine conditional branching.
-    -- Separately index dependents with unresolved definitions, and calls whose branches are not fully represented by dynamic edges.
+    -- Distinguish unresolved immediate definitions from unresolved terminal direct definitions: an indirect or variant definition
+    -- with an unknown base can still have a known expandability estimate of its own.
+    -- Also index calls whose branches are not fully represented by dynamic edges.
     local reaching_function_definition_lists, reaching_function_definition_indexes = {}, {}
     local direct_reaching_function_definition_lists, direct_reaching_function_definition_indexes = {}, {}
-    local unresolved_function_definition_dependency_index, incomplete_tf_branch_statement_index = {}, {}
+    local unresolved_immediate_function_definition_dependency_index, unresolved_direct_function_definition_dependency_index = {}, {}
+    local incomplete_tf_branch_statement_index = {}
     states.results.reaching_function_definition_lists = reaching_function_definition_lists
     states.results.direct_reaching_function_definition_lists = direct_reaching_function_definition_lists
-    states.results.unresolved_function_definition_dependency_index = unresolved_function_definition_dependency_index
+    states.results.unresolved_immediate_function_definition_dependency_index = unresolved_immediate_function_definition_dependency_index
+    states.results.unresolved_direct_function_definition_dependency_index = unresolved_direct_function_definition_dependency_index
     states.results.incomplete_tf_branch_statement_index = incomplete_tf_branch_statement_index
 
-    local function record_function_definition(definition_lists, definition_indexes, statement, definition_statement)
+    local function record_function_definition(
+      definition_lists,
+      definition_indexes,
+      unresolved_dependency_index,
+      statement,
+      definition_statement
+    )
       if definition_statement.type ~= FUNCTION_DEFINITION and definition_statement.type ~= FUNCTION_VARIANT_DEFINITION then
-        unresolved_function_definition_dependency_index[statement] = true
+        unresolved_dependency_index[statement] = true
         return
       end
       if definition_lists[statement] == nil then
@@ -1701,7 +1711,13 @@ local function draw_group_wide_dynamic_edges(states, _, options)
     end
 
     local function record_reaching_function_definition(statement, definition_statement)
-      record_function_definition(reaching_function_definition_lists, reaching_function_definition_indexes, statement, definition_statement)
+      record_function_definition(
+        reaching_function_definition_lists,
+        reaching_function_definition_indexes,
+        unresolved_immediate_function_definition_dependency_index,
+        statement,
+        definition_statement
+      )
     end
 
     for _, edge_types_statement_list_and_current_edges in ipairs({
@@ -1722,10 +1738,11 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         local csname_use_statement = get_statement(states, csname_use_chunk, csname_use_statement_number)
         assert(is_well_behaved(csname_use_statement))
 
-        -- A use with unresolved definitions may return outside the represented flow paths. Keep its static alternatives.
-        local function record_unresolved_definition()
+        -- A use with unresolved terminal definitions may return outside the represented flow paths. Keep its static alternatives.
+        -- Its immediate definitions may still be known, so only mark the direct definition dependencies as unresolved.
+        local function record_unresolved_direct_definition()
           if outgoing_edge_type == FUNCTION_CALL then
-            unresolved_function_definition_dependency_index[csname_use_statement] = true
+            unresolved_direct_function_definition_dependency_index[csname_use_statement] = true
           end
           if csname_use_statement.tf_branch_segments ~= nil then
             incomplete_tf_branch_statement_index[csname_use_statement] = true
@@ -1797,13 +1814,13 @@ local function draw_group_wide_dynamic_edges(states, _, options)
               states.results.csname_definition_in_edge_index[statement] = true
               local other_reaching_definition_index = reaching_definitions.indexes[chunk][macro_statement_number]
               if statement.base_csname.type ~= TEXT then
-                record_unresolved_definition()
+                record_unresolved_direct_definition()
                 goto next_reaching_statement
               end
               local base_csname = statement.base_csname.payload
               local base_definitions = other_reaching_definition_index[base_csname] or {}
               if #base_definitions == 0 then
-                record_unresolved_definition()
+                record_unresolved_direct_definition()
               end
               for _, other_definition in ipairs(base_definitions) do
                 assert(other_definition.csname == base_csname)
@@ -1824,7 +1841,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                 table.insert(intermediate_reaching_definition_list, combined_definition)
               end
             else
-              record_unresolved_definition()
+              record_unresolved_direct_definition()
             end
           else
             local message = 'Unexpected statement type "' .. statement.type .. '"'
@@ -1847,6 +1864,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
             record_function_definition(
               direct_reaching_function_definition_lists,
               direct_reaching_function_definition_indexes,
+              unresolved_direct_function_definition_dependency_index,
               csname_use_statement,
               csname_definition_statement
             )
@@ -2134,10 +2152,10 @@ local function draw_group_wide_dynamic_edges(states, _, options)
 end
 
 -- Determine the immediate potential function definitions for a function call or indirect/variant definition.
--- An unresolved alternative provides permanent expandability support, so do not weaken a dependent based on its resolved
--- alternatives in that case.
+-- An unresolved immediate alternative provides permanent expandability support, so do not weaken a dependent based on its
+-- resolved alternatives in that case. An unresolved terminal definition alone does not preclude using its indirect definition.
 local function get_reaching_function_definitions_for(states, statement)
-  if states.results.unresolved_function_definition_dependency_index[statement] then
+  if states.results.unresolved_immediate_function_definition_dependency_index[statement] then
     return empty_iterator
   end
   local definitions = states.results.reaching_function_definition_lists[statement] or {}
@@ -2295,7 +2313,7 @@ local function determine_return_values(states, _, _)
         add_dependency(other_statement, statement)
         has_base_function_definitions = true
       end
-      if not has_base_function_definitions or states.results.unresolved_function_definition_dependency_index[statement] then
+      if not has_base_function_definitions or states.results.unresolved_immediate_function_definition_dependency_index[statement] then
         -- If any potential base definition cannot be resolved to a function, conservatively allow all return values.
         for _, return_value_type in ipairs(return_value_types) do
           statement[return_value_type] = true
@@ -2355,7 +2373,7 @@ local function determine_return_values(states, _, _)
       end
       has_function_definitions = true
     end
-    if (not has_function_definitions or states.results.unresolved_function_definition_dependency_index[statement])
+    if (not has_function_definitions or states.results.unresolved_direct_function_definition_dependency_index[statement])
         and may_return_outside_tf_branches(segment, statement) then
       for _, return_value_type in ipairs(return_value_types) do
         segment[return_value_type] = true
