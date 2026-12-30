@@ -91,7 +91,11 @@ local function run_tests(test_directory, support_files, test_files)
       -- A TeX file with no associated Lua file. Check it and see if any issues were detected.
       assert(seen_lua_stems[get_stem(filename)] == nil)
       check_function = function()
-        local options = {ignored_issues = {'w100', 's105'}}
+        -- Treat needlessly ignored issues as test failures and run all analyses, including for files with low code coverage.
+        local options = {
+          ignored_issues = {'w100'},
+          stop_early_when_confused = false,
+        }
         local result = table.unpack(process_files({basename}, options))
         assert(#result.issues.warnings == 0)
         assert(#result.issues.errors == 0)
