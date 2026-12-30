@@ -1,0 +1,64 @@
+% An unanalyzed definition may return even if another reaching definition cannot.
+\cs_new_protected:Nn \example_helper: { }
+\bool_if:NTF \l_tmpa_bool
+  { \cs_set_protected:Npn \example_helper: { \tl_set:Nn \l_tmpa_tl { } } }
+  { \cs_set_protected:Npx \example_helper: { \exp_not:N \prg_return_true: } }
+
+\prg_new_protected_conditional:Nnn \example_cond: { TF }
+  { \example_helper: }
+\example_cond:TF { } { }
+
+% The same holds for an indirect definition of the helper.
+\cs_new_eq:NN \example_alias: \example_helper:
+\prg_new_protected_conditional:Nnn \example_indirect: { TF }
+  { \example_alias: }
+\example_indirect:TF { } { }
+
+% A conditional definition with unanalyzed replacement text may enter either branch.
+\prg_new_conditional:Nnn \example_choice: { T, TF } { \prg_return_true: }
+\bool_if:NTF \l_tmpa_bool
+  { \prg_set_conditional:Nnn \example_choice: { T, TF } { \prg_return_true: } }
+  {
+    \prg_set_conditional:Nnx \example_choice: { T, TF }
+      { \exp_not:N \prg_return_false: }
+  }
+\prg_new_conditional:Nnn \example_outer: { TF }
+  { \example_choice:TF { } { \prg_return_true: } }
+\example_outer:TF { } { }
+
+% The possible return values of the conditional itself do not propagate to its caller.
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_no_return: { TF }
+  { \example_choice:TF { } { } }
+\example_no_return:TF { } { }
+
+% An unresolved base definition is also a possible source of return values.
+\cs_new_protected:Nn \example_known: { \tl_set:Nn \l_tmpa_tl { } }
+\cs_new_eq:NN \example_mixed: \example_known:
+\bool_if:NTF \l_tmpa_bool
+  { \cs_set_eq:NN \example_mixed: \example_known: }
+  { \cs_set_eq:NN \example_mixed: \prg_return_true: }
+\prg_new_protected_conditional:Nnn \example_mixed_caller: { TF }
+  { \example_mixed: }
+\example_mixed_caller:TF { } { }
+
+% Unanalyzed definitions can also supply sorting return values.
+\cs_new_protected:Nn \example_compare:nn { }
+\bool_if:NTF \l_tmpa_bool
+  {
+    \cs_set_protected:Npn \example_compare:nn #1#2
+      { \tl_set:Nn \l_tmpa_tl { } }
+  }
+  {
+    \cs_set_protected:Npx \example_compare:nn #1#2
+      { \exp_not:N \sort_return_same: }
+  }
+\clist_set:Nn \l_tmpa_clist { b , a }
+\clist_sort:Nn \l_tmpa_clist { \example_compare:nn { #1 } { #2 } }
+\cs_generate_variant:Nn \example_compare:nn { Vn }
+\clist_sort:Nn \l_tmpa_clist { \example_compare:Vn \l_tmpa_tl { #2 } }
+
+% An unanalyzed definition can also enter the expandable implicit branch.
+\cs_new:Nn \example_maybe_expandable:
+  { \example_choice:T { \tl_set:Nn \l_tmpa_tl { } } }
+\example_maybe_expandable:
