@@ -153,6 +153,9 @@ This version of explcheck has fixed the following problems:
   edges, and static branch edges are retained when not all potential
   definitions are represented by dynamic branch edges.
 
+- In the return-value analysis, account for the possible execution of
+  tokens stored in variables and constants. (#240)
+
 #### Warnings and errors
 
 This version of explcheck has made the following changes to the document titled
