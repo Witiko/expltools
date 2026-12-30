@@ -156,6 +156,14 @@ This version of explcheck has fixed the following problems:
 - In the return-value analysis, account for the possible execution of
   tokens stored in variables and constants. (#240)
 
+- Correct the resolution of indirect definitions and function variants
+  in the reaching definitions analysis. (#240)
+
+  Previously, base definitions were resolved at the end of the enclosing
+  macro-statement rather than immediately before the individual statement.
+  Consequently, subsequent redefinitions within the same macro-statement
+  could incorrectly affect the resolution of earlier indirect definitions.
+
 #### Warnings and errors
 
 This version of explcheck has made the following changes to the document titled
