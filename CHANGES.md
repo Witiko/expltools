@@ -174,8 +174,11 @@ This version of explcheck has made the following improvements to the documentati
 
 - Link [blog post about reaching definitions and expandability][Expl3-Linter-13]
   from `README.md`. (40394ca)
+- Link [blog post about return values, conditional branching, and how reaching
+  definitions converge][Expl3-Linter-14] from `README.md`. (#240)
 
  [Expl3-Linter-13]: https://witiko.github.io/Expl3-Linter-13/ "Static analysis of expl3 programs (13): Reaching definitions and expandability"
+ [Expl3-Linter-14]: https://witiko.github.io/Expl3-Linter-14/ "Static analysis of expl3 programs (14): Return values, conditional branching, and how reaching definitions converge"
 
 #### Dependencies
 
