@@ -141,6 +141,18 @@ This version of explcheck has fixed the following problems:
 
   Both bounds account for changes in confidence estimates.
 
+- In the return-value and expandability analyses, correctly handle function
+  calls with only partially analyzed reaching definitions. (#240)
+
+  Previously, the existence of dynamic function call edges could cause other
+  reaching definitions without corresponding edges to be ignored.  This could
+  result in underestimated return values and premature pruning of potentially
+  reachable conditional branches.
+
+  Return-value dependencies are now determined independently of the dynamic
+  edges, and static branch edges are retained when not all potential
+  definitions are represented by dynamic branch edges.
+
 #### Warnings and errors
 
 This version of explcheck has made the following changes to the document titled
