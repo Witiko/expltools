@@ -1,0 +1,24 @@
+% An indirect definition uses the base definition reaching the alias, not
+% a later redefinition in the same macro-statement.
+\cs_new_protected:Nn \example_helper: { \prg_return_true: }
+\cs_new_eq:NN \example_returns: \example_helper:
+\cs_set_protected:Nn \example_helper: { \tl_set:Nn \l_tmpa_tl { foo } }
+\cs_new_eq:NN \example_no_return: \example_helper:
+
+\prg_new_protected_conditional:Nnn \example_if: { TF } { \example_returns: }
+\prg_new_protected_conditional:Nnn  % noqa: e513
+  \example_no_return_if: { TF } { \example_no_return: }
+\example_if:TF { } { }
+\example_no_return_if:TF { } { }
+
+% The same distinction applies to expandability support.
+\cs_new:Nn \example_expandable: { }
+\cs_new_eq:NN \example_saved_expandable: \example_expandable:
+\cs_set_protected:Nn \example_expandable: { \tl_set:Nn \l_tmpa_tl { foo } }
+\cs_new_eq:NN \example_saved_unexpandable: \example_expandable:
+
+\cs_new:Nn \example_expandable_caller: { \example_saved_expandable: }
+\cs_new:Nn \example_unexpandable_caller:  % noqa: w512
+  { \example_saved_unexpandable: }
+\example_expandable_caller:
+\example_unexpandable_caller:
