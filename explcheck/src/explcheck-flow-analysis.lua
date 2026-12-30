@@ -1720,6 +1720,9 @@ local function draw_group_wide_dynamic_edges(states, _, options)
       )
     end
 
+    -- Cache the reaching base definitions immediately before each indirect/variant definition for this outer iteration.
+    local base_definition_lists = {}
+
     for _, edge_types_statement_list_and_current_edges in ipairs({
       {FUNCTION_CALL, FUNCTION_CALL_RETURN, function_call_list, current_function_call_edges},
       {VARIABLE_USE, VARIABLE_USE_RETURN, variable_use_list, current_variable_use_edges},
@@ -1812,13 +1815,31 @@ local function draw_group_wide_dynamic_edges(states, _, options)
               -- Elide calls to indirect function/variable definitions and index those definitions.
               states.results.elided_csname_use_out_edge_index[csname_use_statement] = true
               states.results.csname_definition_in_edge_index[statement] = true
-              local other_reaching_definition_index = reaching_definitions.indexes[chunk][macro_statement_number]
               if statement.base_csname.type ~= TEXT then
                 record_unresolved_direct_definition()
                 goto next_reaching_statement
               end
               local base_csname = statement.base_csname.payload
-              local base_definitions = other_reaching_definition_index[base_csname] or {}
+              local base_definitions = base_definition_lists[statement]
+              if base_definitions == nil then
+                -- The outgoing reaching definitions of the macro-statement may include redefinitions after this statement.
+                -- Reconstruct the reaching definitions immediately before the current statement instead.
+                base_definitions = {}
+                local base_definition_index = {}
+                for other_definition in iterate_reaching_definitions(REACHING_DEFINITION, base_csname) do
+                  assert(other_definition.csname == base_csname)
+                  local other_statement = get_statement_from_location(states, other_definition)
+                  local definition_number = base_definition_index[other_statement]
+                  -- As with outgoing reaching definitions, retain the highest-confidence occurrence of each definition.
+                  if definition_number == nil then
+                    table.insert(base_definitions, other_definition)
+                    base_definition_index[other_statement] = #base_definitions
+                  elseif other_definition.confidence > base_definitions[definition_number].confidence then
+                    base_definitions[definition_number] = other_definition
+                  end
+                end
+                base_definition_lists[statement] = base_definitions
+              end
               if #base_definitions == 0 then
                 record_unresolved_direct_definition()
               end
