@@ -1,0 +1,68 @@
+% An empty reaching definition can provide expandability support.
+\cs_new:Nn \example_helper: { }
+\bool_if:NTF \l_tmpa_bool
+  { \cs_set_protected:Nn \example_helper: { \tl_clear:N \l_tmpa_tl } }
+  { }
+\cs_new:Nn \example_caller: { \example_helper: }
+\example_caller:
+
+% The same holds for indirect definitions.
+\cs_new_eq:NN \example_alias: \example_helper:
+\cs_new:Nn \example_alias_caller: { \example_alias: }
+\example_alias_caller:
+
+% An unanalyzed reaching definition can also provide support.
+\cs_new:Npx \example_opaque: { \exp_not:N \c_empty_tl }
+\bool_if:NTF \l_tmpa_bool
+  { \cs_set_protected:Nn \example_opaque: { \tl_clear:N \l_tmpa_tl } }
+  { }
+\cs_new:Nn \example_opaque_caller: { \example_opaque: }
+\example_opaque_caller:
+
+% A variant can have an empty, potentially expandable base definition.
+\cs_new:Nn \example_variant:n { }
+\bool_if:NTF \l_tmpa_bool
+  { \cs_set_protected:Nn \example_variant:n { \tl_clear:N \l_tmpa_tl } }
+  { }
+\cs_generate_variant:Nn \example_variant:n { V }
+\cs_new:Nn \example_variant_caller: { \example_variant:V \l_tmpa_tl }
+\example_variant_caller:
+
+% A base definition outside the analyzed files may be expandable.
+\cs_new_protected:Nn \example_known:n { \tl_clear:N \l_tmpa_tl }
+\cs_new_eq:NN \example_mixed:n \use_none:n
+\bool_if:NTF \l_tmpa_bool
+  { \cs_set_eq:NN \example_mixed:n \example_known:n }
+  { }
+\cs_new:Nn \example_mixed_caller: { \example_mixed:n { } }
+\example_mixed_caller:
+
+% Only reaching definitions supply support in the flow analysis.
+\cs_new:Nn \example_redefined: { }
+\cs_set_protected:Nn \example_redefined: { \tl_clear:N \l_tmpa_tl }
+\cs_new:Nn \example_unexpandable:  % noqa: w512
+  { \example_redefined: }
+\example_unexpandable:
+
+% Loss of support propagates through indirect and variant definitions, too.
+\cs_new_eq:NN \example_redefined_alias: \example_redefined:
+\cs_new:Nn \example_unexpandable_alias:  % noqa: w512
+  { \example_redefined_alias: }
+\example_unexpandable_alias:
+
+\cs_new:Nn \example_redefined_variant:n { }
+\cs_set_protected:Nn \example_redefined_variant:n { \tl_clear:N \l_tmpa_tl }
+\cs_generate_variant:Nn \example_redefined_variant:n { V }
+\cs_new:Nn \example_unexpandable_variant:  % noqa: w512
+  { \example_redefined_variant:V \l_tmpa_tl }
+\example_unexpandable_variant:
+
+% An unanalyzed definition can also supply support in a boolean expression.
+\cs_new:Npx \example_bool: { \exp_not:N \c_true_bool }
+\bool_if:NTF \l_tmpa_bool
+  {
+    \cs_set_protected:Nn \example_bool:
+      { \tl_clear:N \l_tmpa_tl \c_true_bool }
+  }
+  { }
+\bool_set:Nn \l_tmpa_bool { \example_bool: }
