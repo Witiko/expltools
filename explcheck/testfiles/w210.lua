@@ -11,7 +11,7 @@ options = {
   stop_after = "lexical analysis",
 }
 state = table.unpack(utils.process_files({filename}, options))
-issues, results = state.issues, state.results
+issues = state.issues
 
 assert(#issues.errors == 0)
 assert(#issues.warnings == 0)
@@ -22,7 +22,7 @@ options = {
   latex3_definitions_max_added_date = "2024-12-08",
 }
 state = table.unpack(utils.process_files({filename}, options))
-issues, results = state.issues, state.results
+issues = state.issues
 
 assert(#issues.errors == 0)
 assert(#issues.warnings == 0)
@@ -37,6 +37,8 @@ issues, results = state.issues, state.results
 
 expected_line_numbers = {1}
 expected_contexts = {[[\tl_if_regex_match:nnTF (2024-12-08 > 2024-12-07)]]}
+assert(#issues.errors == 0)
+assert(#issues.warnings == #expected_line_numbers)
 for index, warning in ipairs(sort_issues(issues.warnings)) do
   assert(warning[1] == "w210")
   assert(warning[2] == 'LaTeX3 command too recent')
@@ -58,6 +60,8 @@ issues, results = state.issues, state.results
 
 expected_line_numbers = {1}
 expected_contexts = {[[\tl_if_regex_match:nnTF (2024-12-08 > 2020-08-20)]]}
+assert(#issues.errors == 0)
+assert(#issues.warnings == #expected_line_numbers)
 for index, warning in ipairs(sort_issues(issues.warnings)) do
   assert(warning[1] == "w210")
   assert(warning[2] == 'LaTeX3 command too recent')
@@ -79,6 +83,8 @@ issues, results = state.issues, state.results
 
 expected_line_numbers = {1, 9}
 expected_contexts = {[[\tl_if_regex_match:nnTF (2024-12-08 > 2020-08-19)]], [[\c_sys_engine_format_str (2020-08-20 > 2020-08-19)]]}
+assert(#issues.errors == 0)
+assert(#issues.warnings == #expected_line_numbers)
 for index, warning in ipairs(sort_issues(issues.warnings)) do
   assert(warning[1] == "w210")
   assert(warning[2] == 'LaTeX3 command too recent')
