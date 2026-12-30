@@ -1672,6 +1672,31 @@ local function draw_group_wide_dynamic_edges(states, _, options)
     states.results.csname_declaration_in_edge_index = {}
     states.results.csname_definition_in_edge_index = {}
     states.results.elided_csname_use_out_edge_index = {}
+
+    -- Record potential return-value dependencies independently of whether a flow edge can be drawn. Recompute these
+    -- indexes in each outer iteration, but do not use them to change the reaching definitions or the dynamic edges.
+    -- For function calls, record the terminal direct definitions; for indirect/variant definitions, record their immediate bases.
+    -- Separately index dependents with unresolved definitions, and calls whose branches are not fully represented by dynamic edges.
+    local return_value_definition_lists, return_value_definition_indexes = {}, {}
+    local unresolved_return_value_dependency_index, incomplete_tf_branch_statement_index = {}, {}
+    states.results.return_value_definition_lists = return_value_definition_lists
+    states.results.unresolved_return_value_dependency_index = unresolved_return_value_dependency_index
+    states.results.incomplete_tf_branch_statement_index = incomplete_tf_branch_statement_index
+
+    local function record_return_value_definition(statement, definition_statement)
+      if definition_statement.type ~= FUNCTION_DEFINITION and definition_statement.type ~= FUNCTION_VARIANT_DEFINITION then
+        unresolved_return_value_dependency_index[statement] = true
+        return
+      end
+      if return_value_definition_lists[statement] == nil then
+        return_value_definition_lists[statement], return_value_definition_indexes[statement] = {}, {}
+      end
+      if return_value_definition_indexes[statement][definition_statement] == nil then
+        return_value_definition_indexes[statement][definition_statement] = true
+        table.insert(return_value_definition_lists[statement], definition_statement)
+      end
+    end
+
     for _, edge_types_statement_list_and_current_edges in ipairs({
       {FUNCTION_CALL, FUNCTION_CALL_RETURN, function_call_list, current_function_call_edges},
       {VARIABLE_USE, VARIABLE_USE_RETURN, variable_use_list, current_variable_use_edges},
@@ -1689,6 +1714,17 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         end
         local csname_use_statement = get_statement(states, csname_use_chunk, csname_use_statement_number)
         assert(is_well_behaved(csname_use_statement))
+
+        -- A use with unresolved definitions may return outside the represented flow paths. Keep its static alternatives.
+        local function record_unresolved_definition()
+          if outgoing_edge_type == FUNCTION_CALL then
+            unresolved_return_value_dependency_index[csname_use_statement] = true
+          end
+          if csname_use_statement.tf_branch_segments ~= nil then
+            incomplete_tf_branch_statement_index[csname_use_statement] = true
+          end
+        end
+
         local intermediate_reaching_definition_list = {}
         local reaching_definition_index = reaching_definitions.indexes[csname_use_chunk][csname_use_statement_number]
         local used_csname = csname_use_statement.used_csname.payload
@@ -1751,15 +1787,24 @@ local function draw_group_wide_dynamic_edges(states, _, options)
               states.results.csname_definition_in_edge_index[statement] = true
               local other_reaching_definition_index = reaching_definitions.indexes[chunk][macro_statement_number]
               if statement.base_csname.type ~= TEXT then
+                record_unresolved_definition()
                 goto next_reaching_statement
               end
               local base_csname = statement.base_csname.payload
-              for _, other_definition in ipairs(other_reaching_definition_index[base_csname] or {}) do
+              local base_definitions = other_reaching_definition_index[base_csname] or {}
+              if #base_definitions == 0 then
+                record_unresolved_definition()
+              end
+              for _, other_definition in ipairs(base_definitions) do
                 assert(other_definition.csname == base_csname)
                 local other_chunk, other_macro_statement_number, other_statement_number
                   = other_definition.chunk, other_definition.macro_statement_number, other_definition.statement_number
                 local other_statement = get_statement(states, other_chunk, other_macro_statement_number, other_statement_number)
                 assert(is_well_behaved(other_statement))
+                -- Record every immediate base definition, even if it has no analyzed replacement text.
+                if outgoing_edge_type == FUNCTION_CALL and statement.type ~= VARIABLE_DEFINITION then
+                  record_return_value_definition(statement, other_statement)
+                end
                 -- Copy the base definition before weakening its confidence or recording a hop, so that the hop chain
                 -- cannot modify any reaching definitions or other hop chains.
                 local combined_definition = make_shallow_copy(other_definition)
@@ -1768,6 +1813,8 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                 combined_definition.next_hop = definition
                 table.insert(intermediate_reaching_definition_list, combined_definition)
               end
+            else
+              record_unresolved_definition()
             end
           else
             local message = 'Unexpected statement type "' .. statement.type .. '"'
@@ -1784,6 +1831,14 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         for _, csname_definition in ipairs(reaching_definition_list) do
           local csname_definition_statement = get_statement_from_location(states, csname_definition)
           assert(is_well_behaved(csname_definition_statement))
+
+          -- Include direct definitions even when their replacement texts have no corresponding flow edges.
+          if outgoing_edge_type == FUNCTION_CALL then
+            record_return_value_definition(csname_use_statement, csname_definition_statement)
+          end
+          if csname_use_statement.tf_branch_segments ~= nil and not csname_definition_statement.is_conditional then
+            incomplete_tf_branch_statement_index[csname_use_statement] = true
+          end
 
           -- Index the definitions used in the function calls / variable uses.
           states.results.csname_definition_in_edge_index[csname_definition_statement] = true
@@ -1807,13 +1862,21 @@ local function draw_group_wide_dynamic_edges(states, _, options)
             )
           end
           if to_segment_number == nil then
+            if csname_use_statement.tf_branch_segments ~= nil then
+              incomplete_tf_branch_statement_index[csname_use_statement] = true
+            end
             states.results.elided_csname_use_out_edge_index[csname_use_statement] = true
             goto next_csname_definition
           end
           local to_segment = results.segments[to_segment_number]
 
-          -- Elide calls to function/variable definitions with empty replacement/definition texts.
+          -- Elide calls to definitions without chunks.
           if to_segment.chunks == nil or #to_segment.chunks == 0 then
+            -- Empty replacement texts cannot return a value, but nonempty unanalyzed replacement texts may enter either
+            -- conditional branch.
+            if csname_use_statement.tf_branch_segments ~= nil and #to_segment.transformed_tokens.token_range > 0 then
+              incomplete_tf_branch_statement_index[csname_use_statement] = true
+            end
             states.results.elided_csname_use_out_edge_index[csname_use_statement] = true
             goto next_csname_definition
           end
@@ -1986,12 +2049,6 @@ local function draw_group_wide_dynamic_edges(states, _, options)
 
     for _, edge in ipairs(current_edges) do
 
-      -- Mark superseded static edges for pruning.
-      if edge._static_edge ~= nil then
-        pruned_static_edge_index[edge._static_edge] = true
-        edge._static_edge = nil
-      end
-
       -- Record the edges.
       local results = states[edge.from.chunk.segment.location.file_number].results
       assert(results.edges ~= nil)
@@ -2017,6 +2074,17 @@ local function draw_group_wide_dynamic_edges(states, _, options)
       if definition_statement.is_conditional and csname_use_statement.tf_branch_segments ~= nil then
         local history = edge_confidence_index[csname_use_statement][definition_statement]
         assert(history.use_edge == edge)
+
+        -- Prune static branch edges only if all potential definitions of the call are represented by dynamic branch edges.
+        for _, continuation_edge in ipairs(history.continuation_edges) do
+          if continuation_edge._static_edge ~= nil then
+            if not states.results.incomplete_tf_branch_statement_index[csname_use_statement] then
+              pruned_static_edge_index[continuation_edge._static_edge] = true
+            end
+            continuation_edge._static_edge = nil
+          end
+        end
+
         local correspondence = {
           statement = csname_use_statement,
           definition_statement = definition_statement,
@@ -2188,7 +2256,7 @@ local function get_tf_branch_subtype(segment)
   end
 end
 
--- Determine the return values of function definitions and segments, using function call edges.
+-- Determine the return values of function definitions and segments, using reaching definitions and conditional branch edges.
 -- Process return value types independently, sharing a growing dependency graph: a newly established truth value can enable
 -- branches that contribute return values of any type.
 local function determine_return_values(states, _, _)
@@ -2218,7 +2286,12 @@ local function determine_return_values(states, _, _)
   end
 
   local function get_function_definitions_for(statement)
-    return get_edge_based_function_definitions_for(states, statement)
+    local definitions = states.results.return_value_definition_lists[statement] or {}
+    local definition_number = 0
+    return function()
+      definition_number = definition_number + 1
+      return definitions[definition_number]
+    end
   end
 
   local function get_function_calls()
@@ -2230,7 +2303,7 @@ local function determine_return_values(states, _, _)
   end
 
   -- Preserve both alternatives of conditional calls for which the static branches have not been superseded, including
-  -- calls with separately analyzed boolean expressions. Calls without dynamic branch edges likewise keep both alternatives.
+  -- calls with separately analyzed boolean expressions.
   local static_tf_branch_statement_index = {}
   for _, state in ipairs(states) do
     for _, edge in ipairs(state.results.edges and state.results.edges[STATIC] or {}) do
@@ -2313,8 +2386,8 @@ local function determine_return_values(states, _, _)
         add_dependency(other_statement, statement)
         has_base_function_definitions = true
       end
-      if not has_base_function_definitions then
-        -- If no potential base function definitions are known, conservatively assume all return values are possible.
+      if not has_base_function_definitions or states.results.unresolved_return_value_dependency_index[statement] then
+        -- If any potential base definition cannot be resolved to a function, conservatively allow all return values.
         for _, return_value_type in ipairs(return_value_types) do
           statement[return_value_type] = true
         end
@@ -2323,7 +2396,9 @@ local function determine_return_values(states, _, _)
   end
 
   -- Initialize the reachable alternatives of every statement with branches. If any static alternatives remain or if no
-  -- dynamic correspondence is known, both truth values are possible; otherwise, start with no reachable alternatives.
+  -- dynamic correspondence is known, both truth values are possible. Also preserve both alternatives if some definitions
+  -- are not represented by dynamic branch edges, even when no explicit static branch edges could be drawn.
+  -- Otherwise, start with no reachable alternatives.
   local reachable_tf_branch_subtypes = {}
   states.results.reachable_tf_branch_subtypes = reachable_tf_branch_subtypes
 
@@ -2338,6 +2413,7 @@ local function determine_return_values(states, _, _)
     for _, statement in ipairs(segment.parent_statements) do
       local correspondences = tf_branch_correspondence_index[statement]
       local has_static_alternatives = correspondences == nil or static_tf_branch_statement_index[statement]
+        or states.results.incomplete_tf_branch_statement_index[statement]
       if reachable_tf_branch_subtypes[statement] == nil then
         if has_static_alternatives then
           reachable_tf_branch_subtypes[statement] = {
@@ -2370,7 +2446,8 @@ local function determine_return_values(states, _, _)
       end
       has_function_definitions = true
     end
-    if not has_function_definitions and may_return_outside_tf_branches(segment, statement) then
+    if (not has_function_definitions or states.results.unresolved_return_value_dependency_index[statement])
+        and may_return_outside_tf_branches(segment, statement) then
       for _, return_value_type in ipairs(return_value_types) do
         segment[return_value_type] = true
       end
@@ -2467,8 +2544,6 @@ local function determine_return_values(states, _, _)
       end
     end
   end
-  states.results.tf_branch_correspondence_list = nil
-  states.results.tf_branch_correspondence_index = nil
   for _, state in ipairs(states) do
     local dynamic_edges = state.results.edges and state.results.edges[DYNAMIC]
     if dynamic_edges ~= nil then
