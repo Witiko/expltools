@@ -1081,8 +1081,8 @@ local function widen_dynamic_edge_confidences(
     for _, edge in ipairs(edges) do
       if edge.type == use_edge_type then
         local use_statement = get_statement_from_location(states, edge.from)
-        assert(#edge.hops > 0)
-        local definition_statement = get_statement_from_location(states, edge.hops[1])
+        assert(edge.definition ~= nil)
+        local definition_statement = get_statement_from_location(states, edge.definition)
         if current_index[use_statement] == nil then
           current_index[use_statement] = {}
         end
@@ -1832,12 +1832,10 @@ local function draw_group_wide_dynamic_edges(states, _, options)
                 if outgoing_edge_type == FUNCTION_CALL and statement.type ~= VARIABLE_DEFINITION then
                   record_reaching_function_definition(statement, other_statement)
                 end
-                -- Copy the base definition before weakening its confidence or recording a hop, so that the hop chain
-                -- cannot modify any reaching definitions or other hop chains.
+                -- Copy the base definition before weakening its confidence, so that reaching definitions shared by other
+                -- paths cannot be modified.
                 local combined_definition = make_shallow_copy(other_definition)
                 combined_definition.confidence = math.min(definition.confidence, other_definition.confidence)
-                -- Record the next hop towards the function call or variable use.
-                combined_definition.next_hop = definition
                 table.insert(intermediate_reaching_definition_list, combined_definition)
               end
             else
@@ -1927,16 +1925,6 @@ local function draw_group_wide_dynamic_edges(states, _, options)
           end
           assert(edge_confidence >= MAYBE)
 
-          -- Determine the list of hops from the direct function/variable definitions to the function/variable calls.
-          local hops = {csname_definition}
-          do
-            local definition = csname_definition
-            while definition.next_hop ~= nil do
-              definition = definition.next_hop
-              table.insert(hops, definition)
-            end
-          end
-
           -- Draw the edges.
           local use_edge_to_chunk = to_segment.chunks[1]
           local use_edge_to_statement_number = use_edge_to_chunk.statement_range:start()
@@ -1952,7 +1940,7 @@ local function draw_group_wide_dynamic_edges(states, _, options)
             },
             confidence = edge_confidence,
             -- The following attributes are specific to the edge type.
-            hops = hops,
+            definition = csname_definition,
           }
           local return_edge_from_chunk = to_segment.chunks[#to_segment.chunks]
           local return_edge_from_statement_number = return_edge_from_chunk.statement_range:stop() + 1
@@ -2083,11 +2071,11 @@ local function draw_group_wide_dynamic_edges(states, _, options)
         goto next_edge
       end
 
-      assert(#edge.hops > 0)
+      assert(edge.definition ~= nil)
 
       local csname_use_statement_location = edge.from
       local csname_use_statement = get_statement_from_location(states, csname_use_statement_location)
-      local definition = edge.hops[1]
+      local definition = edge.definition
       local definition_file_number = definition.chunk.segment.location.file_number
       local definition_statement = get_statement_from_location(states, definition)
 
