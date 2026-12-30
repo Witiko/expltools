@@ -1177,7 +1177,7 @@ local expl3_variable_definition_csname = Ct(
 local expl3_variable_use_csname = Ct(
   C(expl3_variable_or_constant_type)
   * underscore
-  * (
+  * C(
     P("count")
     + P("open")
     + P("show")
@@ -1262,6 +1262,7 @@ return {
   expl3_conditional_function_return_csname = expl3_conditional_function_return_csname,
   expl3_csname_history = expl3_csname_history,
   expl3_data_only_variable_or_constant_csname = expl3_data_only_variable_or_constant_csname,
+  expl3_data_only_variable_or_constant_type = expl3_data_only_variable_or_constant_type,
   expl3_deprecated_csname = expl3_deprecated_csname,
   expl3_endlinechar = expl3_endlinechar,
   expl3_expansion_csname = expl3_expansion_csname,

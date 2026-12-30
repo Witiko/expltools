@@ -47,3 +47,20 @@
 \tl_set:Nn \l_tmpa_tl { \prg_return_true: }
 \prg_new_conditional:Nnn \example_token_list: { TF }
   { \str_if_eq:eeTF { \l_tmpa_tl } { a } { } { } }
+
+% Standalone and explicit uses of a token list may execute its contents.
+\prg_new_conditional:Nnn \example_bare: { TF }
+  { \l_tmpa_tl }
+\prg_new_conditional:Nnn \example_explicit_use: { TF }
+  { \tl_use:N \l_tmpa_tl }
+
+% Data-only variables and inspection of token lists cannot supply a return.
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_bare_int: { TF }
+  { \l_tmpa_int }
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_explicit_int: { TF }
+  { \int_use:N \l_tmpa_int }
+\prg_new_protected_conditional:Nnn  % noqa: e513
+  \example_show: { TF }
+  { \tl_show:N \l_tmpa_tl }

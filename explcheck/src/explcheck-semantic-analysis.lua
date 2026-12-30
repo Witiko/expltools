@@ -710,6 +710,15 @@ local function collect_statements(states, file_number, options)
       return variant_argument_specifiers
     end
 
+    -- Using a variable or constant that can store executable tokens may produce a return value.
+    local function strengthen_return_value_estimates_from_variable_use(variable_type)
+      if lpeg.match(parsers.expl3_data_only_variable_or_constant_type * parsers.eof, variable_type) == nil then
+        for _, return_value_type in ipairs(return_value_types) do
+          segment[return_value_type] = true
+        end
+      end
+    end
+
     for call_number, call in ipairs(calls) do
       local call_range = new_range(call_number, call_number, INCLUSIVE, #calls)
       local token_range = call.token_range
@@ -717,6 +726,7 @@ local function collect_statements(states, file_number, options)
       if call.type == STANDALONE_VARIABLE then  -- a standalone variable or constant
 
         local variable_type = call.variable_type
+        strengthen_return_value_estimates_from_variable_use(variable_type)
         local used_csname_argument = {
           analyzed = true,
           specifier = "N",
@@ -1386,10 +1396,10 @@ local function collect_statements(states, file_number, options)
           goto continue
         end
 
-        -- Process a variable declaration.
+        -- Process a variable use.
         variable_use = lpeg.match(parsers.expl3_variable_use_csname, call.csname)
         if variable_use ~= nil then
-          local variable_type = table.unpack(variable_use)
+          local variable_type, operation = table.unpack(variable_use)
           -- determine the name of the used variable
           local used_csname_argument = call.arguments[1]
           if used_csname_argument == nil then  -- we couldn't extract the csname, give up
@@ -1406,6 +1416,10 @@ local function collect_statements(states, file_number, options)
             goto other_statement
           end
           used_csname_argument.analyzed = true
+          -- Unlike showing, logging, or counting, using a token list may execute its contents.
+          if operation == "use" then
+            strengthen_return_value_estimates_from_variable_use(variable_type)
+          end
           -- determine the token range of the use excluding any arguments following the used variable name
           local used_csname_token_range = used_csname_argument.outer_token_range or used_csname_argument.token_range
           local use_token_range = new_range(token_range:start(), used_csname_token_range:stop(), INCLUSIVE, #tokens)
