@@ -1,8 +1,180 @@
 # Changes
 
-## expltools 2026-12-XX
+## expltools 2026-12-30
 
 ### explcheck v0.26.0
+
+#### New features
+
+This version of explcheck has implemented the following new features:
+
+- Perform return-value analysis for conditional functions (`\prg_return_true:`
+  and `\prg_return_false:`) and sorting comparison code
+  (`\sort_return_swapped:` and `\sort_return_same:`). (#240)
+
+  This adds support for the following issues from the document titled
+  [_Warnings and errors for the expl3 analysis tool_][warnings-and-errors]:
+
+  1. E513 (Conditional function with no return value)
+  2. E514 (Comparison code with no return value)
+
+- In the reaching definitions part of the flow analysis, draw dynamic
+  `TF_BRANCH` and `TF_BRANCH_RETURN` edges for conditional user-defined
+  function calls. (#190, #240)
+
+  Control flow is now routed from the end of the function replacement text
+  through the `T`- and `F`-branches to the statement following the function
+  call. Implicit and unrepresented branches return directly from the
+  replacement text to the caller.
+
+  After the reaching definitions algorithm finishes, static branch edges
+  superseded by dynamic branch edges are pruned. Delaying the pruning
+  until after the fixed-point iterations preserves the convergence
+  guarantees of the algorithm.
+
+- Consider `T`- and `F`-branches of conditional function calls in the
+  expandability and return-value analyses. (#240)
+
+  In the semantic analysis, the branches of each conditional function call
+  provide alternative sources of expandability support for the enclosing
+  segment. Return values are not propagated from branches at this stage,
+  since their reachability is not yet known.
+
+  In the flow analysis, only potentially reachable branches provide
+  expandability support and propagate possible return values to the
+  enclosing segment, taking into account the pruning described above.
+
+  After the return-value analysis finishes, dynamic branch edges for
+  unreachable branches are pruned, including return edges for implicit
+  branches.
+
+- Improve the accuracy of confidence estimates in the reaching definitions
+  analysis. (#240)
+
+  Previously, different records of a reaching definition originating from
+  the same statement could be treated as distinct reaching definitions,
+  unnecessarily weakening their confidence to `MAYBE` when merging incoming
+  paths in the flow graph.
+
+#### Fixes
+
+This version of explcheck has fixed the following problems:
+
+- In the expandability analysis, correctly handle replacement-text segments
+  with multiple parent statements. (#240)
+
+  Previously, if the replacement text of a conditional function or predicate
+  definition lost expandability, this change would only propagate to segments
+  using the last control sequence defined by the corresponding
+  `\prg_new_conditional:` statement rather than to segments using any of
+  the defined control sequences.
+
+- Correctly draw `TF_BRANCH_RETURN` edges for conditional branches spanning
+  multiple chunks. (#240)
+
+  Previously, these edges originated from the last chunk of the branch but
+  used the statement number immediately following its first chunk.
+
+- Fix implicit `NEXT_INTERESTING_STATEMENT` pseudo-edges for conditional
+  function calls with separately analyzed boolean expressions. (#240)
+
+  Previously, the implicit continuation bypassed the boolean expression.
+  Now, if only one of the `T`- and `F`-branches is represented in the flow
+  graph, the implicit pseudo-edge originates at the end of the boolean
+  expression segment. If both branches are represented, the implicit
+  pseudo-edge is omitted.
+
+- Fix potential non-convergence in the reaching definitions algorithm. (#240)
+
+  Previously, implicit `NEXT_INTERESTING_STATEMENT` pseudo-edges were omitted
+  for definitely resolved `VARIABLE_USE` edges. This could cause the
+  estimated dynamic edges and their confidences to oscillate indefinitely,
+  as in the following expl3 code:
+
+  ```tex
+  \cs_new_protected:Nn \example_b:
+    {
+      \tl_use:N \c__example_c_tl
+      \example_b:
+    }
+
+  \tl_const:Nn \c__example_c_tl
+    { \cs_set_protected:Nn \example_b: { } }
+
+  \example_b:
+  ```
+
+  These pseudo-edges are now retained with confidence `MAYBE`, as for
+  `FUNCTION_CALL` edges.
+
+- Fix potential non-termination when resolving indirect function and variable
+  definitions and function variants. (#240)
+
+  Previously, recording intermediate hops could modify reaching definitions
+  shared by multiple paths, introducing cyclic chains of hops. Additionally,
+  the indexing of intermediate function and variable definitions has been
+  corrected.
+
+- Ensure convergence of the inner and outer loops of the reaching definitions
+  algorithm unless explicitly truncated. (#240)
+
+  While the topology of the flow graph remains unchanged, the confidence
+  of a dynamic edge may only be strengthened once and subsequently weakened
+  once. Whenever new dynamic edges are discovered, these restrictions are
+  reset for all edges.
+
+  Similarly, in the inner loops, the confidence of a reaching definition
+  after a statement may only be strengthened once and subsequently weakened
+  once. These restrictions are reset locally whenever new incoming facts
+  are discovered at the corresponding vertex of the flow graph.
+
+- Correct the theoretical upper bounds on the number of inner and outer
+  iterations of the reaching definitions algorithm. (#240)
+
+  The new outer bound takes into account the number of potential
+  correspondences between function calls and variable uses and their direct
+  definitions, including those reachable through indirect definitions and
+  function variants.
+
+  The new inner bound takes into account the number of potential reaching
+  definitions and the degrees of vertices in the flow graph.
+
+  Both bounds account for changes in confidence estimates.
+
+- In the return-value and expandability analyses, correctly handle function
+  calls with only partially analyzed reaching definitions. (#240)
+
+  Previously, the existence of dynamic function call edges could cause other
+  reaching definitions without corresponding edges to be ignored.  This could
+  result in underestimated return values and premature pruning of potentially
+  reachable conditional branches.
+
+  Return-value dependencies are now determined independently of the dynamic
+  edges, and static branch edges are retained when not all potential
+  definitions are represented by dynamic branch edges.
+
+- In the return-value analysis, account for the possible execution of
+  tokens stored in variables and constants. (#240)
+
+- Correct the resolution of indirect definitions and function variants
+  in the reaching definitions analysis. (#240)
+
+  Previously, base definitions were resolved at the end of the enclosing
+  macro-statement rather than immediately before the individual statement.
+  Consequently, subsequent redefinitions within the same macro-statement
+  could incorrectly affect the resolution of earlier indirect definitions.
+
+#### Warnings and errors
+
+This version of explcheck has made the following changes to the document titled
+[_Warnings and errors for the expl3 analysis tool_][warnings-and-errors]:
+
+- Remove the planned issue E514 (Conditional function with no return value)
+  that duplicated the planned issue E513 with the same description. (#240)
+
+  This shifts the identifiers of all subsequent planned issues down by one,
+  including E515 (Comparison code with no return value), which is implemented
+  in #240 under the new identifier E514.
 
 #### Documentation
 
@@ -10,8 +182,11 @@ This version of explcheck has made the following improvements to the documentati
 
 - Link [blog post about reaching definitions and expandability][Expl3-Linter-13]
   from `README.md`. (40394ca)
+- Link [blog post about return values, conditional branching, and how reaching
+  definitions converge][Expl3-Linter-14] from `README.md`. (#240)
 
  [Expl3-Linter-13]: https://witiko.github.io/Expl3-Linter-13/ "Static analysis of expl3 programs (13): Reaching definitions and expandability"
+ [Expl3-Linter-14]: https://witiko.github.io/Expl3-Linter-14/ "Static analysis of expl3 programs (14): Return values, conditional branching, and how reaching definitions converge"
 
 #### Dependencies
 

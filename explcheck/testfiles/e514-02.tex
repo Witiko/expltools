@@ -1,0 +1,24 @@
+\ExplSyntaxOn
+\clist_set:Nn
+  \l_tmpa_clist
+  { 3 , 01 , -2 , 5 , +1 }
+\cs_new:Nn
+  \example_foo:nn
+  {
+    \int_compare:nNnTF { #1 } > { #2 }
+      { \sort_return_swapped: }
+      { \sort_return_same: }
+  }
+\clist_sort:Nn
+  \l_tmpa_clist
+  {
+    \cs_new:Nn
+      \example_bar:
+      {
+        \example_foo:nn
+          { #1 }
+          { #2 }
+      }
+    \example_bar:
+  }
+\ExplSyntaxOff

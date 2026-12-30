@@ -1,0 +1,67 @@
+% Only supported branches contribute return values.
+\prg_new_conditional:Nnn \example_true: { T, TF }
+  { \prg_return_true: }
+\prg_new_conditional:Nnn \example_false: { F, TF }
+  { \prg_return_false: }
+
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_unreachable_f: { TF }
+  { \example_true:TF { } { \prg_return_false: } }
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_unreachable_t: { TF }
+  { \example_false:TF { \prg_return_true: } { } }
+
+% A returned truth value may enable a branch returning the opposite value.
+\prg_new_conditional:Nnn \example_nested_false: { TF }
+  {
+    \example_true:TF
+      { \prg_return_false: }
+      { \prg_return_true: }
+  }
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_unreachable_nested_t: { TF }
+  { \example_nested_false:TF { \prg_return_true: } { } }
+
+% Recursive branches cannot provide evidence for their own reachability.
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_recursive: { TF }
+  {
+    \example_recursive:TF
+      { \prg_return_true: }
+      { \prg_return_false: }
+  }
+
+\example_unreachable_f:TF { } { }
+\example_unreachable_t:TF { } { }
+\example_unreachable_nested_t:TF { } { }
+\example_recursive:TF { } { }
+% An unreachable explicit branch cannot provide expandability support.
+\cs_new:Nn \example_unexpandable_t:  % noqa: w512
+  {
+    \example_true:TF
+      { \tl_set:Nn \l_tmpa_tl { } }
+      { }
+  }
+\cs_new:Nn \example_expandable_t:
+  {
+    \example_true:TF
+      { }
+      { \tl_set:Nn \l_tmpa_tl { } }
+  }
+
+% An unreachable implicit branch cannot provide expandability support either.
+\cs_new:Nn \example_unexpandable_implicit_t:  % noqa: w512
+  {
+    \example_true:T
+      { \tl_set:Nn \l_tmpa_tl { } }
+  }
+\cs_new:Nn \example_unexpandable_implicit_f:  % noqa: w512
+  {
+    \example_false:F
+      { \tl_set:Nn \l_tmpa_tl { } }
+  }
+
+\example_unexpandable_t:
+\example_expandable_t:
+\example_unexpandable_implicit_t:
+\example_unexpandable_implicit_f:

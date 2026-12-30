@@ -86,76 +86,40 @@ An unexpandable function or conditional function is defined using a creator func
 
 This check is a stronger version of <#defined-unexpandable-function-as-unprotected> and the issue should only be emitted if <#defined-unexpandable-function-as-unprotected> has not previously been emitted for this function.
 
-### Conditional function with no return value {.e}
-A conditional functions has no return value.
+### Conditional function with no return value {.e label=e513}
+A conditional function has no return value.
 
  /e513-01.tex
  /e513-02.tex
 
-<!--
-
-  We can't really report this issue at this moment at all.
-
-  Here's what we'll need to do before we can report this issue:
-
-  First, in the semantic analysis, we'll need to determine which user-defined
-  functions definitely have no return value, ignoring nested function calls:
-
-  1. A function that contains any statements of type `OTHER_TOKENS_COMPLEX`
-     might have a return value.
-  
-  2. A function that contains either `\prg_return_true:` or `\prg_return_false:`
-     within the top segment definitely has a return value.
-
-  Then, in the flow analysis, we'll need to determine which user-defined
-  functions definitely have no return value: A function definitely has no
-  return value if all of the following conditions apply:
-
-  1. It definitely has no return value, ignoring nested function calls.
-  2. All functions from nested calls are user-defined.
-  3. All user-defined functions they call definitely have no return value.
-
-  To determine the third condition, we should be able to use a "backwards may"
-  data-flow analysis, similar to the live variable analysis that we'll need for
-  ~~issue W502,~~ as well as the expandability analysis that we'll need for the
-  previous issues E508 through E510, and W511 and W512.
-
--->
-
-### Conditional function with no return value {.e}
-A conditional functions has no return value.
+### Comparison code with no return value {.e label=e514}
+A comparison code [@latexteam2024interfaces, Section 6.1] has no return value.
 
  /e514-01.tex
  /e514-02.tex
-
-<!--
-
-  The same considerations apply as for the previous issue (E513).
-
--->
-
-### Comparison code with no return value {.e}
-A comparison code [@latexteam2024interfaces, Section 6.1] has no return value.
-
- /e515-01.tex
- /e515-02.tex
-
-<!--
-
-  The same considerations apply as for the previous two issues (E513 and E514).
-
-  Unlike these issues, comparison codes use `\sort_return_same:` and
-  `\sort_return_swapped:` rather than `prg_return_true:` and
-  `\prg_return_false:`.
-
--->
 
 The above example has been taken from @latexteam2024interfaces [Chapter 6].
 
 ### Paragraph token in the parameter of a "nopar" function {.e}
 An argument that contains `\par` tokens may reach a function with the "nopar" restriction.
 
- /e516.tex
+``` tex
+\cs_new_nopar:Nn
+  \example_foo:n
+  { #1 }
+\cs_new:nn
+  \example_bar:n
+  {
+    \example_foo:n
+      { #1 }
+  }
+\example_bar:n
+  {
+    foo
+    \par  % error on this line
+    bar
+  }
+```
 
 <!--
 

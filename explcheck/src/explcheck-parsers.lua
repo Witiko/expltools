@@ -277,7 +277,7 @@ local any_type = C(
     )
   )
 )
-local any_expl3_variable_or_constant_csname = (
+local expl3_variable_or_constant_csname_prefix = (
   S("cgl")  -- scope
   * underscore
   * (
@@ -287,8 +287,8 @@ local any_expl3_variable_or_constant_csname = (
     * letter * (letter + underscore * -#any_type)^0  -- description
   )
   * underscore
-  * any_type
 )
+local any_expl3_variable_or_constant_csname = expl3_variable_or_constant_csname_prefix * any_type
 
 local expl3like_material = (
   expl3_catcodes[0]
@@ -333,6 +333,21 @@ local expl3_variable_or_constant_type = (
   + expl3_unexpandable_variable_or_constant_type
 )
 
+local expl3_data_only_variable_or_constant_type = (
+  P("bool")
+  + P("dim")
+  + P("fp")
+  + P("int")
+  + P("muskip")
+  + P("skip")
+  + P("str")
+)
+local expl3_data_only_variable_or_constant_csname = (
+  expl3_variable_or_constant_csname_prefix
+  * expl3_data_only_variable_or_constant_type
+  * eof
+)
+
 local expl3_unexpandable_variable_or_constant_csname = (
   (
     -#(expl3_unexpandable_variable_or_constant_type * eof)
@@ -340,6 +355,23 @@ local expl3_unexpandable_variable_or_constant_csname = (
     * underscore
   )^0
   * C(expl3_unexpandable_variable_or_constant_type)
+  * eof
+)
+
+local expl3_conditional_function_return_csname = (
+  P("prg_return_")
+  * (
+    P("true") * Cc(true)
+    + P("false") * Cc(false)
+  )
+  * colon
+  * eof
+)
+
+local expl3_sort_return_csname = (
+  P("sort_return_")
+  * C(P("same") + P("swapped"))
+  * colon
   * eof
 )
 
@@ -617,6 +649,17 @@ local expl3_function_with_boolean_expression_argument_csname = (
     + P("while_do:n") * Cc({1})
   )
   + P("debug_assert:nn") * Cc({2})
+  + Cc({})
+)
+
+local expl3_function_with_comparison_code_argument_csname = (
+  (P("tl") + P("seq") + P("clist"))
+  * underscore
+  * P("g")^-1 * P("sort:")
+  * defined_csname_argument_specifier
+  * P("n")
+  * eof
+  * Cc({2})
   + Cc({})
 )
 
@@ -1134,7 +1177,7 @@ local expl3_variable_definition_csname = Ct(
 local expl3_variable_use_csname = Ct(
   C(expl3_variable_or_constant_type)
   * underscore
-  * (
+  * C(
     P("count")
     + P("open")
     + P("show")
@@ -1216,20 +1259,28 @@ return {
   eof = eof,
   expansionless_argument_specifier = expansionless_argument_specifier,
   expl3_catcodes = expl3_catcodes,
+  expl3_conditional_function_return_csname = expl3_conditional_function_return_csname,
   expl3_csname_history = expl3_csname_history,
+  expl3_data_only_variable_or_constant_csname = expl3_data_only_variable_or_constant_csname,
+  expl3_data_only_variable_or_constant_type = expl3_data_only_variable_or_constant_type,
   expl3_deprecated_csname = expl3_deprecated_csname,
   expl3_endlinechar = expl3_endlinechar,
   expl3_expansion_csname = expl3_expansion_csname,
   expl3_function_call_with_lua_code_argument_csname = expl3_function_call_with_lua_code_argument_csname,
   expl3_function_csname = expl3_function_csname,
   expl3_function_definition_csname = expl3_function_definition_csname,
+  expl3_function_undefinition_csname = expl3_function_undefinition_csname,
   expl3_function_variant_definition_csname = expl3_function_variant_definition_csname,
   expl3_function_with_boolean_expression_argument_csname = expl3_function_with_boolean_expression_argument_csname,
+  expl3_function_with_comparison_code_argument_csname = expl3_function_with_comparison_code_argument_csname,
+  expl3like_csname = expl3like_csname,
+  expl3like_function_csname = expl3like_function_csname,
+  expl3like_material = expl3like_material,
   expl3_message_definition = expl3_message_definition,
   expl3_message_use = expl3_message_use,
   expl3_quark_or_scan_mark_csname = expl3_quark_or_scan_mark_csname,
   expl3_scratch_variable_csname = expl3_scratch_variable_csname,
-  expl3_function_undefinition_csname = expl3_function_undefinition_csname,
+  expl3_sort_return_csname = expl3_sort_return_csname,
   expl3_unexpandable_variable_or_constant_csname = expl3_unexpandable_variable_or_constant_csname,
   expl3_variable_declaration_csname = expl3_variable_declaration_csname,
   expl3_variable_definition_csname = expl3_variable_definition_csname,
@@ -1239,15 +1290,12 @@ return {
   expl3_variable_use_csname = expl3_variable_use_csname,
   expl3_well_known_csname = expl3_well_known_csname,
   expl3_well_known_message_name = expl3_well_known_message_name,
-  expl3like_csname = expl3like_csname,
-  expl3like_function_csname = expl3like_function_csname,
-  expl3like_material = expl3like_material,
   expl_syntax_off = expl_syntax_off,
   expl_syntax_on = expl_syntax_on,
   fail = fail,
   ignored_issues = ignored_issues,
-  latex_style_file_content = latex_style_file_content,
   latex3_csname = latex3_csname,
+  latex_style_file_content = latex_style_file_content,
   linechar = linechar,
   newline = newline,
   N_or_n_type_argument_specifier = N_or_n_type_argument_specifier,

@@ -39,6 +39,8 @@
 /usr/local/texlive/2025/texmf-dist/tex/generic/markdown/markdown.tex
 /usr/local/texlive/2025/texmf-dist/tex/generic/markdown/markdownthemewitiko_markdown_defaults.tex
 /usr/local/texlive/2025/texmf-dist/tex/generic/namedef/namedef.sty
+/usr/local/texlive/2025/texmf-dist/tex/generic/scontents/scontents-code.tex
+/usr/local/texlive/2025/texmf-dist/tex/generic/scontents/scontents.tex
 /usr/local/texlive/2025/texmf-dist/tex/generic/termmenu/termmenu.tex
 /usr/local/texlive/2025/texmf-dist/tex/generic/texapi/texapi.tex
 /usr/local/texlive/2025/texmf-dist/tex/generic/witharrows/witharrows.sty
@@ -118,6 +120,7 @@
 /usr/local/texlive/2025/texmf-dist/tex/latex/citation-style-language/citation-style-language-cite.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/citation-style-language/citation-style-language-compatible.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/citation-style-language/citation-style-language-init.sty
+/usr/local/texlive/2025/texmf-dist/tex/latex/citation-style-language/citation-style-language.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/citeall/citeall.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/classics/classics.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/cleveref-forward/cleveref-forward.sty
@@ -164,6 +167,7 @@
 /usr/local/texlive/2025/texmf-dist/tex/latex/elsarticle/elsarticle.cls
 /usr/local/texlive/2025/texmf-dist/tex/latex/elzcards/elzcards.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/enotez/enotez.sty
+/usr/local/texlive/2025/texmf-dist/tex/latex/enumext/enumext.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/erw-l3/erw-l3.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/etl/etl.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/exam-zh/exam-zh-chinese-english.sty
@@ -202,6 +206,7 @@
 /usr/local/texlive/2025/texmf-dist/tex/latex/glossaries-extra/glossaries-extra-bib2gls.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/glossaries/base/glossaries.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/glossaries/rollback/glossaries-2025-03-19.sty
+/usr/local/texlive/2025/texmf-dist/tex/latex/glossaries/styles/glossary-hypernav.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/glossaries/styles/glossary-tree.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/grading-scheme/grading-scheme.sty
 /usr/local/texlive/2025/texmf-dist/tex/latex/gs1/GS1.sty

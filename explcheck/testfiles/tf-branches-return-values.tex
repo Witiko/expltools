@@ -1,0 +1,60 @@
+% Prefer user-defined conditionals to maximize code coverage.
+\prg_new_conditional:Nnn \example_true: { T, F, TF }
+  { \prg_return_true: }
+\prg_new_conditional:Nnn \example_false: { T, F, TF }
+  { \prg_return_false: }
+
+% The return value of the called conditional is consumed by the call.
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_no_return: { p, T, F, TF }
+  { \example_true:TF { } { } }
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_no_return_t: { TF }
+  { \example_true:T { } }
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_no_return_f: { TF }
+  { \example_false:F { } }
+
+% A return in either branch is sufficient.
+\prg_new_conditional:Nnn \example_return_in_t: { p, T, F, TF }
+  { \example_true:TF { \prg_return_true: } { } }
+\prg_new_conditional:Nnn \example_return_in_f: { p, T, F, TF }
+  { \example_false:TF { } { \prg_return_false: } }
+\prg_new_conditional:Nnn \example_return_in_both: { TF }
+  { \example_true:TF { \prg_return_true: } { \prg_return_false: } }
+\prg_new_conditional:Nnn \example_return_in_single_t: { TF }
+  { \example_true:T { \prg_return_true: } }
+\prg_new_conditional:Nnn \example_return_in_single_f: { TF }
+  { \example_false:F { \prg_return_false: } }
+
+% Returns propagate through nested branches.
+\prg_new_conditional:Nnn \example_nested_return: { p, T, F, TF }
+  {
+    \example_true:TF
+      { \example_false:TF { } { \prg_return_false: } }
+      { }
+  }
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_nested_no_return: { p, T, F, TF }
+  {
+    \example_true:TF
+      { \example_false:TF { } { } }
+      { }
+  }
+
+% Returns propagate from ordinary helper functions into branches.
+\cs_new:Nn \example_return: { \prg_return_true: }
+\cs_new:Nn \example_no_return_helper: { foo }
+\prg_new_conditional:Nnn \example_indirect_return: { TF }
+  { \example_true:TF { \example_return: } { } }
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_indirect_no_return: { TF }
+  { \example_true:TF { \example_no_return_helper: } { } }
+\example_indirect_return:TF { } { }
+\example_indirect_no_return:TF { } { }
+
+% Calling a third-party or standard-library conditional function does not
+% relieve the enclosing conditional function of its obligation to return.
+\prg_new_conditional:Nnn  % noqa: e513
+  \example_library_no_return: { TF }
+  { \bool_if:NTF \c_true_bool { } { } }
